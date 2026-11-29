@@ -5,91 +5,101 @@ import { getDanielaCallOpenings } from './callOpenings.server';
 const mocks = vi.hoisted(() => ({
   salon: vi.fn(),
   team: vi.fn(),
-  services: vi.fn(),
-  availability: vi.fn(),
+  location: vi.fn(),
+  guard: vi.fn(),
+  google: vi.fn(),
+  day: vi.fn(),
 }));
-
 vi.mock('server-only', () => ({}));
 vi.mock('@/libs/queries', () => ({
   getSalonById: mocks.salon,
   getTechniciansBySalonId: mocks.team,
-  getServicesBySalonId: mocks.services,
+  getPrimaryLocation: mocks.location,
 }));
-vi.mock('@/libs/publicBookingAvailability.server', () => ({ getAnonymousCustomerBookingAvailability: mocks.availability }));
+vi.mock('@/libs/salonStatus', () => ({ guardSalonApiRoute: mocks.guard }));
+vi.mock('@/libs/googleCalendar', () => ({ getGoogleCalendarBusyWindowsReadOnly: mocks.google }));
+vi.mock('@/libs/calendarOpenings.server', () => ({ getCalendarDayOpenings: mocks.day }));
 
-const salon = { id: 'isla', slug: 'isla-nail-studio', isActive: true, settings: { booking: { timezone: 'America/Toronto', minimumNoticeMinutes: 0 } } };
-const daniela = { id: 'tech', name: 'Daniela', enabledServiceIds: ['short', 'long'] };
+const salon = {
+  id: 'isla',
+  slug: 'isla-nail-studio',
+  isActive: true,
+  businessHours: {},
+  settings: { booking: { timezone: 'America/Toronto', minimumNoticeMinutes: 0, slotIntervalMinutes: 15, bufferMinutes: 5 } },
+};
+const technician = { id: 'tech', name: 'Daniela', primaryLocationId: 'primary' };
 
-function day(date: string, starts: string[], conflicts: string[] = [], duration = 35) {
-  const slots = [...starts, ...conflicts].sort().map(time => ({
-    time,
-    startTime: `${date}T${time}:00.000Z`,
-    availability: conflicts.includes(time) ? 'schedule_conflict' : 'available',
-  }));
-  return Response.json({ visibleDurationMinutes: duration, slots });
+function opening(date: string, minutes = 35) {
+  return { startTime: `${date}T15:00:00.000Z`, endTime: `${date}T15:${minutes}:00.000Z` };
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers();
-  // Sunday just after midnight in Toronto, on the 25-hour day in autumn.
-  vi.setSystemTime(new Date('2026-11-01T04:15:00Z'));
+  vi.setSystemTime(new Date('2026-11-01T04:15:00Z')); // Toronto just before the autumn clock change.
   mocks.salon.mockResolvedValue(salon);
-  mocks.team.mockResolvedValue([daniela]);
-  mocks.services.mockResolvedValue([{ id: 'long', durationMinutes: 60 }, { id: 'short', durationMinutes: 35 }]);
+  mocks.team.mockResolvedValue([technician]);
+  mocks.location.mockResolvedValue({ id: 'primary' });
+  mocks.guard.mockResolvedValue(null);
+  mocks.google.mockResolvedValue([]);
 });
 
 afterEach(() => vi.useRealTimers());
 
-it('returns three bookable windows across local dates, skipping conflicts and closed days', async () => {
-  mocks.availability.mockImplementation(async ({ date }) => {
-    if (date === '2026-11-01') {
-      return day(date, ['15:00', '15:15', '15:30', '18:00'], ['16:00', '16:15', '16:30']);
-    }
-    return day(date, date === '2026-11-02' ? [] : ['16:00', '19:00']);
-  });
-
-  const { openings, timeZone } = await getDanielaCallOpenings('isla');
-
-  expect(timeZone).toBe('America/Toronto');
-  expect(openings).toEqual([
-    { date: '2026-11-01', startTime: '2026-11-01T15:00:00.000Z', endTime: '2026-11-01T16:05:00.000Z' },
-    { date: '2026-11-01', startTime: '2026-11-01T18:00:00.000Z', endTime: '2026-11-01T18:35:00.000Z' },
-    { date: '2026-11-03', startTime: '2026-11-03T16:00:00.000Z', endTime: '2026-11-03T16:35:00.000Z' },
-  ]);
-  expect(mocks.availability.mock.calls.map(([query]) => query.date)).toEqual(['2026-11-01', '2026-11-02', '2026-11-03']);
-  expect(mocks.availability).toHaveBeenCalledWith(expect.objectContaining({ technicianId: daniela.id, baseServiceId: 'short' }));
-});
-
-it('uses the next eligible service if a short service requires an option', async () => {
-  mocks.availability.mockImplementation(async ({ date, baseServiceId }) => baseServiceId === 'short'
-    ? Response.json({ error: { kind: 'missing_required_add_on' } }, { status: 400 })
-    : day(date, ['13:00', '15:00', '17:00'], [], 60));
-
+it('reads one week of Google free/busy and returns the next three gaps across local dates', async () => {
+  mocks.day.mockImplementation(async ({ date }) => date === '2026-11-02' ? [] : [opening(date)]);
   const result = await getDanielaCallOpenings('isla');
 
-  expect(result.openings[0]?.endTime).toBe('2026-11-01T14:00:00.000Z');
-  expect(mocks.availability.mock.calls.map(([query]) => query.baseServiceId)).toEqual(['short', 'long']);
+  expect(result.openings.map(item => item.date)).toEqual(['2026-11-01', '2026-11-03', '2026-11-04']);
+  expect(mocks.google).toHaveBeenCalledOnce();
+  expect(mocks.google).toHaveBeenCalledWith(expect.objectContaining({
+    salonId: 'isla',
+    timeZone: 'America/Toronto',
+    requireCalendar: true,
+    startTime: new Date('2026-11-01T04:00:00Z'),
+    endTime: new Date('2026-11-08T04:59:59.999Z'),
+  }));
+  expect(mocks.day).toHaveBeenCalledWith(expect.objectContaining({ technicians: [technician], hours: expect.objectContaining({ locationId: 'primary' }) }));
 });
 
-it('stops if the technician is ambiguous or the calendar is unavailable', async () => {
-  mocks.team.mockResolvedValueOnce([daniela, { ...daniela, id: 'another' }]);
+it('skips short and full gaps and continues into the following week', async () => {
+  mocks.day.mockImplementation(async ({ date }) => {
+    if (date === '2026-11-01') {
+      return [opening(date, 10)];
+    }
+    return date >= '2026-11-08' ? [opening(date)] : [];
+  });
+  const result = await getDanielaCallOpenings('isla');
 
-  await expect(getDanielaCallOpenings('isla')).rejects.toThrow('DANIELA_TECHNICIAN_AMBIGUOUS');
-  expect(mocks.availability).not.toHaveBeenCalled();
-
-  mocks.availability.mockResolvedValueOnce(Response.json({}, { status: 503 }));
-
-  await expect(getDanielaCallOpenings('isla')).rejects.toThrow('availability lookup failed');
-  expect(mocks.availability).toHaveBeenCalledOnce();
+  expect(result.openings.map(item => item.date)).toEqual(['2026-11-08', '2026-11-09', '2026-11-10']);
+  expect(mocks.google).toHaveBeenCalledTimes(2);
 });
 
-it('bounds a stalled lookup and signals the calendar request to stop', async () => {
-  mocks.availability.mockImplementation(() => new Promise(() => {}));
+it('requires an active salon, an unambiguous technician at the location, and a successful busy lookup', async () => {
+  mocks.guard.mockResolvedValueOnce(new Response(null, { status: 403 }));
+
+  await expect(getDanielaCallOpenings('isla')).rejects.toThrow('DANIELA_SALON_NOT_CONFIGURED');
+
+  mocks.team.mockResolvedValueOnce([technician, { ...technician, id: 'another' }]);
+
+  await expect(getDanielaCallOpenings('isla')).rejects.toThrow('DANIELA_TECHNICIAN_UNAVAILABLE');
+
+  mocks.location.mockResolvedValueOnce({ id: 'other-location' });
+
+  await expect(getDanielaCallOpenings('isla')).rejects.toThrow('DANIELA_TECHNICIAN_UNAVAILABLE');
+
+  mocks.google.mockRejectedValueOnce(new Error('calendar unavailable'));
+
+  await expect(getDanielaCallOpenings('isla')).rejects.toThrow('calendar unavailable');
+  expect(mocks.day).not.toHaveBeenCalled();
+});
+
+it('bounds Google reads and aborts a stalled request', async () => {
+  mocks.google.mockImplementation(() => new Promise(() => {}));
   const rejection = expect(getDanielaCallOpenings('isla')).rejects.toThrow('timed out');
   await vi.advanceTimersByTimeAsync(10_000);
 
   await rejection;
 
-  expect(mocks.availability.mock.calls[0]![0].signal.aborted).toBe(true);
+  expect(mocks.google.mock.calls[0]![0].signal.aborted).toBe(true);
 });

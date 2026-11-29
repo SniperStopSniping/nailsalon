@@ -189,6 +189,19 @@ describe('failure classification and latching', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
+  it('requires an actual connection when advertising Google-checked openings', async () => {
+    const request = {
+      salonId: 'salon_without_connection',
+      startTime: new Date('2026-06-10T04:00:00Z'),
+      endTime: new Date('2026-06-11T04:00:00Z'),
+      timeZone: 'America/Toronto',
+    };
+
+    await expect(getGoogleCalendarBusyWindowsReadOnly(request)).resolves.toEqual([]);
+    await expect(getGoogleCalendarBusyWindowsReadOnly({ ...request, requireCalendar: true })).rejects.toMatchObject({ name: 'GoogleCalendarAvailabilityError' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('does not permanently latch on a temporary failure', async () => {
     selectRows.push([connectionRow()]);
     fetchMock.mockImplementation(async (url: string) =>

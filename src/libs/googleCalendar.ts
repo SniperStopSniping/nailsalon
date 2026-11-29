@@ -1653,6 +1653,8 @@ export async function getGoogleCalendarBusyWindowsReadOnly(args: {
   /** Bounds the complete read including token acquisition and ghost checks. */
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** A caller advertising Google-checked windows needs a connected calendar. */
+  requireCalendar?: boolean;
 }): Promise<GoogleCalendarBusyWindow[]> {
   if (!args.salonId) {
     throw new Error('salonId is required for read-only Google availability');
@@ -1675,6 +1677,9 @@ export async function getGoogleCalendarBusyWindowsReadOnly(args: {
       requestTimeoutMs: timeoutMs,
     });
     if (!context) {
+      if (args.requireCalendar) {
+        throw new GoogleCalendarAvailabilityError(false);
+      }
       return [];
     }
     const data = await googleCalendarFetchWithContext<GoogleFreeBusyResponse>(
