@@ -8,6 +8,8 @@ import { danielaAutomationStateSchema as states, danielaContactSchema as contact
 import type { DanielaConfig } from './config';
 import { BOOKING_COOLDOWN_MS, campaignSlot, DANIELA_SALON_SLUG, inboundKeyword, normalizePhone } from './policy';
 
+const BOOKING_SEND_TTL_MS = 15 * 60_000;
+
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type Contact = typeof contacts.$inferSelect;
 export type Send = typeof sends.$inferSelect;
@@ -44,6 +46,21 @@ async function locked<T>(config: DanielaConfig, fn: (tx: Tx) => Promise<T>): Pro
 
 const contactWhere = (salonId: string, phone: string) => and(eq(contacts.salonId, salonId), eq(contacts.phone, phone));
 const later = (a: Date | null, b: Date | null) => !a ? b : !b ? a : a > b ? a : b;
+
+/** A call's contact may opt out while its calendar lookup is in flight. */
+export async function finalizeCallBookingSend(config: DanielaConfig, item: Send, body: string, now = new Date()): Promise<Send | null> {
+  return locked(config, async (tx) => {
+    const claim = and(eq(sends.salonId, config.salonId), eq(sends.id, item.id), eq(sends.state, 'sending'));
+    const [contact] = await tx.select().from(contacts).where(contactWhere(config.salonId, item.phone)).limit(1);
+    const expired = now.getTime() - item.createdAt.getTime() > BOOKING_SEND_TTL_MS;
+    if (expired || !contact || contact.blocked || contact.providerOptOut || config.blockedPhones.includes(item.phone)) {
+      await tx.update(sends).set({ state: 'suppressed', errorCode: expired ? 'EXPIRED' : 'SUPPRESSED' }).where(claim);
+      return null;
+    }
+    const [updated] = await tx.update(sends).set({ body }).where(claim).returning();
+    return updated ?? null;
+  });
+}
 
 export async function importContacts(config: DanielaConfig, rows: ImportedContact[], now = new Date()): Promise<number> {
   return locked(config, async (tx) => {
@@ -228,7 +245,7 @@ export async function claimSend(config: DanielaConfig, now = new Date()): Promis
       || (item.purpose === 'promo' && (!config.campaignEnabled || !contact.campaignEligible
         || (contact.inboundOnly && !config.campaignIncludeNewContacts)
         || (config.campaignResendPhones !== undefined && !config.campaignResendPhones.includes(item.phone))));
-    const expired = now.getTime() - item.createdAt.getTime() > (item.purpose === 'promo' ? 5 * 60_000 : 15 * 60_000);
+    const expired = now.getTime() - item.createdAt.getTime() > (item.purpose === 'promo' ? 5 * 60_000 : BOOKING_SEND_TTL_MS);
     if (suppressed || expired) {
       await tx.update(sends).set({ state: 'suppressed', errorCode: expired ? 'EXPIRED' : 'SUPPRESSED' }).where(eq(sends.id, item.id));
       return null;

@@ -2,12 +2,33 @@ import 'server-only';
 
 import type { CallerContext } from './alerts';
 import { formatOwnerAlert } from './alerts';
+import { formatCallBookingMessage } from './callBookingMessage';
 import { getCallerContext } from './callerContext.server';
+import { getDanielaCallOpenings } from './callOpenings.server';
 import type { DanielaConfig } from './config';
 import { sendSms, sendTelegram } from './providers';
 import { parseSheets, readSheets, syncContact } from './sheets';
-import type { AlertTarget } from './store';
-import { claimAlert, claimSend, dirtyContacts, finishAlert, finishSend, importContacts, markContactSynced, queueCampaign, scrubOldBodies } from './store';
+import type { AlertTarget, Send } from './store';
+import { claimAlert, claimSend, dirtyContacts, finalizeCallBookingSend, finishAlert, finishSend, importContacts, markContactSynced, queueCampaign, scrubOldBodies } from './store';
+
+async function dispatchClaimedSend(config: DanielaConfig, item: Send): Promise<boolean> {
+  // recordInbound keys each booking reply by its original account, event kind, and SID.
+  if (item.purpose === 'booking' && item.id.startsWith(`ds_di_${config.accountSid}_call_`)) {
+    let body = item.body;
+    try {
+      body = formatCallBookingMessage(body, await getDanielaCallOpenings(config.salonId));
+    } catch {
+      // An unavailable calendar still permits the standard booking-link reply.
+    }
+    const finalized = await finalizeCallBookingSend(config, item, body);
+    if (!finalized) {
+      return false;
+    }
+    item = finalized;
+  }
+  await finishSend(config, item, await sendSms(config, item));
+  return true;
+}
 
 /** Runs after the webhook response for prompt text-back; cron recovers interrupted work. */
 export async function dispatchPending(config: DanielaConfig): Promise<void> {
@@ -16,7 +37,7 @@ export async function dispatchPending(config: DanielaConfig): Promise<void> {
     if (!item) {
       break;
     }
-    await finishSend(config, item, await sendSms(config, item));
+    await dispatchClaimedSend(config, item);
   }
 }
 
@@ -66,9 +87,9 @@ export async function processDaniela(config: DanielaConfig): Promise<Record<stri
     if (!item) {
       break;
     }
-    const result = await sendSms(config, item);
-    await finishSend(config, item, result);
-    summary.smsAttempts += 1;
+    if (await dispatchClaimedSend(config, item)) {
+      summary.smsAttempts += 1;
+    }
   }
   if (config.mode === 'live' && sheets) {
     for (const contact of await dirtyContacts(config)) {
