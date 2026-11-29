@@ -10,7 +10,7 @@ import * as schema from '@/models/Schema';
 
 import type { DanielaConfig } from './config';
 import { BOOKING_COOLDOWN_MS } from './policy';
-import { acquireWorker, claimAlert, claimSend, finishAlert, finishSend, importContacts, queueCampaign, recordInbound, recordStatus, releaseWorker, scrubOldBodies } from './store';
+import { acquireWorker, claimAlert, claimSend, finalizeCallBookingSend, finishAlert, finishSend, importContacts, queueCampaign, recordInbound, recordStatus, releaseWorker, scrubOldBodies } from './store';
 
 vi.mock('server-only', () => ({}));
 const holder = vi.hoisted(() => ({ db: null as unknown }));
@@ -280,6 +280,33 @@ it('does not dispatch a stale booking link', async () => {
 
   expect(await claimSend(config, new Date(now.getTime() + 16 * 60_000))).toBeNull();
   expect((await db.select().from(schema.danielaSendSchema))[0]!.state).toBe('suppressed');
+});
+
+it('suppresses a claimed call booking when STOP arrives during availability lookup', async () => {
+  await recordInbound(config, caller(), now);
+  const claimed = (await claimSend(config, now))!;
+
+  expect(claimed.id).toContain(`ds_di_${config.accountSid}_call_`);
+
+  expect(await recordInbound(config, inbound('STOP'), new Date(now.getTime() + 1_000))).toBe('stop');
+  expect(await finalizeCallBookingSend(config, claimed, 'Rendered openings', new Date(now.getTime() + 2_000))).toBeNull();
+
+  const [stored] = await db.select().from(schema.danielaSendSchema);
+
+  expect(stored).toMatchObject({ state: 'suppressed', errorCode: 'SUPPRESSED', body: 'Synthetic booking link' });
+});
+
+it('persists rendered call copy while preserving the sending claim', async () => {
+  await recordInbound(config, caller(), now);
+  const claimed = (await claimSend(config, now))!;
+
+  const finalized = await finalizeCallBookingSend(config, claimed, 'Rendered openings', new Date(now.getTime() + 2_000));
+
+  expect(finalized).toMatchObject({ id: claimed.id, state: 'sending', body: 'Rendered openings' });
+
+  const [stored] = await db.select().from(schema.danielaSendSchema);
+
+  expect(stored).toMatchObject({ id: claimed.id, state: 'sending', body: 'Rendered openings' });
 });
 
 it('keeps shadow work from consuming campaign attempts or making provider calls', async () => {
