@@ -15,6 +15,7 @@ const MAX_DAYS = 60;
 const GOOGLE_BATCH_DAYS = 7;
 const LOOKUP_TIMEOUT_MS = 10_000;
 const MAX_OPENINGS = 3;
+const MIN_OPENING_MINUTES = 60;
 
 type Opening = { date: string; startTime: string; endTime: string };
 export type DanielaCallOpenings = { timeZone: string; openings: Opening[] };
@@ -64,8 +65,7 @@ async function readOpenings(salonId: string, signal: AbortSignal): Promise<Danie
         googleBusyWindows,
       });
       for (const { startTime, endTime } of day) {
-        // A usable SMS opening has room for at least one booking-grid interval plus cleanup.
-        if (Date.parse(endTime) - Date.parse(startTime) >= (config.slotIntervalMinutes + config.bufferMinutes) * 60_000) {
+        if (Date.parse(endTime) - Date.parse(startTime) >= MIN_OPENING_MINUTES * 60_000) {
           openings.push({ date, startTime, endTime });
           if (openings.length === MAX_OPENINGS) {
             return { timeZone, openings };
