@@ -29,8 +29,9 @@ const salon = {
 };
 const technician = { id: 'tech', name: 'Daniela', primaryLocationId: 'primary' };
 
-function opening(date: string, minutes = 35) {
-  return { startTime: `${date}T15:00:00.000Z`, endTime: `${date}T15:${minutes}:00.000Z` };
+function opening(date: string, minutes = 60, hour = 15) {
+  const startTime = `${date}T${hour}:00:00.000Z`;
+  return { startTime, endTime: new Date(Date.parse(startTime) + minutes * 60_000).toISOString() };
 }
 
 beforeEach(() => {
@@ -62,16 +63,23 @@ it('reads one week of Google free/busy and returns the next three gaps across lo
   expect(mocks.day).toHaveBeenCalledWith(expect.objectContaining({ technicians: [technician], hours: expect.objectContaining({ locationId: 'primary' }) }));
 });
 
-it('skips short and full gaps and continues into the following week', async () => {
+it('skips gaps under one hour and keeps looking across weeks for three qualifying openings', async () => {
   mocks.day.mockImplementation(async ({ date }) => {
     if (date === '2026-11-01') {
-      return [opening(date, 10)];
+      return [opening(date, 30, 14), opening(date, 60, 16), opening(date, 45, 19)];
     }
-    return date >= '2026-11-08' ? [opening(date)] : [];
+    if (date === '2026-11-02') {
+      return [opening(date, 59)];
+    }
+    return date >= '2026-11-08' ? [opening(date, 90)] : [];
   });
   const result = await getDanielaCallOpenings('isla');
 
-  expect(result.openings.map(item => item.date)).toEqual(['2026-11-08', '2026-11-09', '2026-11-10']);
+  expect(result.openings).toEqual([
+    { date: '2026-11-01', ...opening('2026-11-01', 60, 16) },
+    { date: '2026-11-08', ...opening('2026-11-08', 90) },
+    { date: '2026-11-09', ...opening('2026-11-09', 90) },
+  ]);
   expect(mocks.google).toHaveBeenCalledTimes(2);
 });
 
