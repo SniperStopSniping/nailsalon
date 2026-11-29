@@ -1,3 +1,15 @@
+# [1.156.0](https://github.com/SniperStopSniping/nailsalon/compare/v1.155.1...v1.156.0) (2026-11-29)
+
+
+### Bug Fixes
+
+* **app:** improve public booking speed, accessibility and SEO ([#511](https://github.com/SniperStopSniping/nailsalon/issues/511)) ([6791bbc](https://github.com/SniperStopSniping/nailsalon/commit/6791bbc2083da4f9e8232fe115c78a4fa77bd45a))
+
+
+### Features
+
+* include live openings in Daniela call replies ([#512](https://github.com/SniperStopSniping/nailsalon/issues/512)) ([1df7a9d](https://github.com/SniperStopSniping/nailsalon/commit/1df7a9def6f13024d75d4e305f5cdb786da20031))
+
 ## [1.155.1](https://github.com/SniperStopSniping/nailsalon/compare/v1.155.0...v1.155.1) (2026-11-13)
 
 
