@@ -2235,14 +2235,18 @@ describe.sequential('account-backed onboarding persistence', () => {
     }
     const input = { siteId: saved.data.siteId, intent: 'founding_interest' as const, idempotencyKey: opaque('lifetime_closed_plan') };
 
-    await expect(saveOnboardingPlanIntent(owner, input, handle(), new Date('2027-01-02T05:00:00Z'))).rejects.toMatchObject({ code: 'FOUNDING_OFFER_CLOSED', status: 409 });
+    await expect(saveOnboardingPlanIntent(owner, input, handle(), new Date('2027-02-01T05:00:00Z'))).rejects.toMatchObject({
+      code: 'FOUNDING_OFFER_CLOSED',
+      message: expect.stringContaining('January 31, 2027'),
+      status: 409,
+    });
     expect(await database.select().from(schema.foundingLifetimeClaimSchema).where(eq(schema.foundingLifetimeClaimSchema.salonId, saved.data.salonId))).toHaveLength(0);
 
     const [site] = await database.select().from(schema.onboardingSiteSchema).where(eq(schema.onboardingSiteSchema.id, saved.data.siteId));
 
     expect(site?.planIntent).toBeNull();
 
-    const accepted = await saveOnboardingPlanIntent(owner, input, handle(), new Date('2027-01-02T04:59:59.999Z'));
+    const accepted = await saveOnboardingPlanIntent(owner, input, handle(), new Date('2027-02-01T04:59:59.999Z'));
 
     expect(accepted.coreAccess?.status).toBe('active');
   });

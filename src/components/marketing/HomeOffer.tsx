@@ -3,7 +3,7 @@
 import { Gift } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { FOUNDING_LIFETIME_CLAIM_DEADLINE, FOUNDING_LIFETIME_TERMS, isFoundingLifetimeOfferOpen } from '@/libs/billing/foundingLifetime';
+import { formatFoundingLifetimeClaimDate, FOUNDING_LIFETIME_CLAIM_DEADLINE, isFoundingLifetimeOfferOpen } from '@/libs/billing/foundingLifetime';
 import type { MarketingLocale } from '@/libs/marketingContent';
 
 import styles from './home.module.css';
@@ -28,12 +28,7 @@ export function HomeOffer({ locale, initiallyOpen }: { locale: MarketingLocale; 
     return null;
   }
   const copy = homeContent[locale];
-  const deadline = new Intl.DateTimeFormat(locale === 'fr' ? 'fr-CA' : 'en-CA', {
-    timeZone: FOUNDING_LIFETIME_TERMS.deadlineTimeZone,
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(new Date(Date.parse(FOUNDING_LIFETIME_CLAIM_DEADLINE) - 1));
+  const deadline = formatFoundingLifetimeClaimDate(locale === 'fr' ? 'fr-CA' : 'en-CA');
   return (
     <aside className={styles.offer} aria-label={copy.offer}>
       <Gift aria-hidden="true" />

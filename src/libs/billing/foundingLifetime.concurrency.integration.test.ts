@@ -198,7 +198,7 @@ suite('founding lifetime — real PostgreSQL ownership and replay', () => {
     executed += 1;
     const f = await fixture();
 
-    await expect(claim(f, 'expired-new', new Date('2027-01-02T05:00:00Z'))).rejects.toMatchObject({ code: 'FOUNDING_OFFER_CLOSED' });
+    await expect(claim(f, 'expired-new', new Date('2027-02-01T05:00:00Z'))).rejects.toMatchObject({ code: 'FOUNDING_OFFER_CLOSED' });
     expect(await claims(f.salonId)).toHaveLength(0);
     expect(await database.select().from(schema.smsCreditLedgerSchema).where(eq(schema.smsCreditLedgerSchema.salonId, f.salonId))).toHaveLength(0);
 

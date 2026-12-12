@@ -11,6 +11,7 @@ describe('FoundingSalonOffer', () => {
 
     expect(screen.queryByRole('button', { name: 'Claim my free lifetime plan' })).not.toBeInTheDocument();
     expect(screen.getByText('The founding offer has ended')).toBeInTheDocument();
+    expect(screen.getByText(/New claims closed after January 31, 2027/)).toBeVisible();
 
     fireEvent.click(screen.getByRole('button', { name: 'Go to my dashboard' }));
 
@@ -25,7 +26,8 @@ describe('FoundingSalonOffer', () => {
     expect(screen.getAllByRole('button')).toHaveLength(1);
     expect(screen.getByText('$49.99/month').tagName).toBe('S');
     expect(screen.getByText('Possible future price:')).toBeVisible();
-    expect(screen.getByText('Ends Jan 1, 2027')).toBeInTheDocument();
+    expect(screen.getByText('Ends Jan 31, 2027')).toBeInTheDocument();
+    expect(screen.getByText('Claim through January 31, 2027 (Toronto time).')).toBeVisible();
     expect(screen.getByText('100 free texts included')).toBeInTheDocument();
     expect(screen.getByText('Unlimited emails')).toBeInTheDocument();
     expect(screen.getByText('Additional texts are available as optional one-time purchases. Purchased texts never expire. No subscription required.')).toBeInTheDocument();

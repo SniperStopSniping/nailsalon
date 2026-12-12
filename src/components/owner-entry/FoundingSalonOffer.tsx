@@ -1,6 +1,8 @@
 import { ArrowRight, Check, Clock3, Crown, Heart, MessageCircle, ShieldCheck, Sparkles, UsersRound } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { formatFoundingLifetimeClaimDate } from '@/libs/billing/foundingLifetime';
+
 import { LusterEntryShell, LusterWordmark } from './LusterEntryShell';
 
 const CORE_FEATURES = [
@@ -34,6 +36,7 @@ export function FoundingSalonOffer({
   pendingLabel?: string;
   claimNote?: string;
 }) {
+  const claimDate = formatFoundingLifetimeClaimDate();
   if (closed) {
     return (
       <LusterEntryShell variant="offer">
@@ -49,7 +52,7 @@ export function FoundingSalonOffer({
           </header>
           <section className="luster-entry-card luster-offer-card">
             <h2>The founding offer has ended</h2>
-            <p>New claims closed on January 1, 2027. Your saved site is ready to open, and any lifetime access you already claimed stays active.</p>
+            <p>{`New claims closed after ${claimDate}. Your saved site is ready to open, and any lifetime access you already claimed stays active.`}</p>
           </section>
           <footer className="luster-offer-claim">
             <button className="luster-entry-button luster-entry-button--primary" type="button" disabled={!onContinue} onClick={onContinue}>
@@ -76,7 +79,7 @@ export function FoundingSalonOffer({
             <br />
             <em>free for life</em>
           </h1>
-          <p>Join by January 1, 2027 and keep the core Luster app free for life. Perfect for nail techs and salons ready to grow.</p>
+          <p>{`Claim by ${claimDate} and keep the core Luster app free for life. Perfect for nail techs and salons ready to grow.`}</p>
         </header>
         <section className="luster-entry-card luster-offer-card" aria-labelledby="founding-offer-title">
           <div className="luster-offer-card-top">
@@ -86,7 +89,7 @@ export function FoundingSalonOffer({
             </h2>
             <span className="luster-offer-deadline">
               <Clock3 aria-hidden="true" />
-              Ends Jan 1, 2027
+              {`Ends ${formatFoundingLifetimeClaimDate('en-CA', 'short')}`}
             </span>
           </div>
           <p className="luster-offer-comparison">
@@ -100,7 +103,7 @@ export function FoundingSalonOffer({
               <em>for life</em>
             </span>
           </p>
-          <p className="luster-offer-description">Join during our founding period and never pay a monthly software fee for the core app.</p>
+          <p className="luster-offer-description">Claim during our founding period and never pay a monthly software fee for the core app.</p>
           <ul className="luster-offer-features">
             {CORE_FEATURES.map(feature => (
               <li key={feature}>
@@ -160,7 +163,7 @@ export function FoundingSalonOffer({
             <span>{pending ? pendingLabel : claimLabel}</span>
             <ArrowRight aria-hidden="true" />
           </button>
-          <p>Founding offer available until January 1, 2027.</p>
+          <p>{`Claim through ${claimDate} (Toronto time).`}</p>
           {claimNote && <p>{claimNote}</p>}
         </footer>
         {children}
