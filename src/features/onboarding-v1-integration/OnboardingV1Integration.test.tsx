@@ -73,7 +73,10 @@ const verifiedClerkUser = (): NonNullable<MockedClerkUser> => ({
   reload: vi.fn().mockResolvedValue(undefined),
 });
 
-vi.mock('@/libs/billing/foundingLifetime', () => ({ isFoundingLifetimeOfferOpen: () => true }));
+vi.mock('@/libs/billing/foundingLifetime', async importOriginal => ({
+  ...await importOriginal<typeof import('@/libs/billing/foundingLifetime')>(),
+  isFoundingLifetimeOfferOpen: () => true,
+}));
 vi.mock('@/libs/publishWebsiteClient', () => ({ publishSalon: (...args: unknown[]) => mocks.publish(...args) }));
 
 vi.mock('@clerk/nextjs', () => ({

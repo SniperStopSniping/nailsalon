@@ -1,4 +1,4 @@
-import { COMMERCIAL_POLICY } from '@/libs/commercialPolicy';
+import { COMMERCIAL_POLICY } from '../commercialPolicy';
 
 /** Public terms for the core-software offer. Usage purchases are independent. */
 export const FOUNDING_LIFETIME_OFFER_KEY = 'founding_lifetime_2026' as const;

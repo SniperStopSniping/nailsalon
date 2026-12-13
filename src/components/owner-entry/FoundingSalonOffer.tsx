@@ -1,8 +1,7 @@
 import { ArrowRight, Check, Clock3, Crown, Heart, MessageCircle, ShieldCheck, Sparkles, UsersRound } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { formatFoundingLifetimeClaimDate } from '@/libs/billing/foundingLifetime';
-
+import { formatFoundingLifetimeClaimDate } from '../../libs/billing/foundingLifetime';
 import { LusterEntryShell, LusterWordmark } from './LusterEntryShell';
 
 const CORE_FEATURES = [
