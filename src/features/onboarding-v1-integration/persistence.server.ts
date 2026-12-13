@@ -4,7 +4,7 @@ import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { linkedOnboardingCanvaDraft } from '@/features/custom-sites/manual-origin.server';
 import { formatPhoneE164 } from '@/libs/adminAuth';
-import type { FoundingLifetimeAccess } from '@/libs/billing/foundingLifetime';
+import { formatFoundingLifetimeClaimDate, type FoundingLifetimeAccess } from '@/libs/billing/foundingLifetime';
 import { getFoundingLifetimeAccess, grantFoundingLifetimeAccess } from '@/libs/billing/foundingLifetime.server';
 import { claimVerifiedStarterCredits, type StarterClaimStatus } from '@/libs/billing/verifiedStarterGrant';
 import {
@@ -2423,7 +2423,7 @@ export async function saveOnboardingPlanIntent(
       if (!claim.ok) {
         throw new OnboardingPersistenceError(
           claim.reason,
-          'The founding offer ended January 1, 2027. Your saved site is ready to open from your dashboard.',
+          `The founding offer closed after ${formatFoundingLifetimeClaimDate()}. Your saved site is ready to open from your dashboard.`,
           409,
         );
       }
