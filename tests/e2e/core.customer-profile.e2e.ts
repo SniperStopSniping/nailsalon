@@ -46,8 +46,8 @@ test('guest can reschedule and cancel through the capability management link', a
 
   await expect(page.getByRole('button', { name: /cancel appointment/i })).toBeVisible();
 
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: /cancel appointment/i }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes, cancel appointment' }).click();
 
-  await expect(page.getByText('This appointment is cancelled.')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Your appointment has been cancelled.' })).toBeVisible();
 });

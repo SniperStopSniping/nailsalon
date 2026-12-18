@@ -156,21 +156,21 @@ test('mobile guest books, owner opens the same record, guest reschedules and can
 
   await expect(page.getByRole('link', { name: 'Choose a new time' })).toBeVisible();
 
-  page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: 'Cancel appointment', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Keep my appointment' }).click();
 
   expect((await storedAppointments(email))[0]!.status).not.toBe('cancelled');
 
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Cancel appointment', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes, cancel appointment' }).click();
 
-  await expect(page.getByText('This appointment is cancelled.', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('appointment-status')).toHaveText('Cancelled');
+  await expect(page.getByRole('status').filter({ hasText: 'Your appointment has been cancelled.' })).toBeVisible();
+  await expect(page.getByTestId('appointment-status')).toHaveText('Appointment cancelled');
 
   await capture(page, info, 'S93-cancelled');
   await page.goto(manageHref);
 
-  await expect(page.getByText('This appointment is cancelled.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Your appointment has been cancelled.' })).toBeVisible();
 
   const cancelled = await storedAppointments(email);
 
@@ -188,8 +188,8 @@ test('customer can recover when cancellation loses its network connection', asyn
       await route.continue();
     }
   });
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Cancel appointment', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes, cancel appointment' }).click();
 
   await expect(page.getByRole('alert').filter({ hasText: 'confirm the cancellation' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cancel appointment', exact: true })).toBeEnabled();
@@ -197,11 +197,11 @@ test('customer can recover when cancellation loses its network connection', asyn
 
   await capture(page, info, 'S95-cancellation-retry');
   await page.unroute('**/api/public/appointments/manage/*');
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Cancel appointment', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes, cancel appointment' }).click();
 
-  await expect(page.getByText('This appointment is cancelled.', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('appointment-status')).toHaveText('Cancelled');
+  await expect(page.getByRole('status').filter({ hasText: 'Your appointment has been cancelled.' })).toBeVisible();
+  await expect(page.getByTestId('appointment-status')).toHaveText('Appointment cancelled');
   expect((await storedAppointments(email))[0]!.status).toBe('cancelled');
 });
 
@@ -218,8 +218,8 @@ test('refresh resolves a lost cancellation response after the server committed i
       await route.continue();
     }
   });
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Cancel appointment', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes, cancel appointment' }).click();
 
   await expect(page.getByRole('alert').filter({ hasText: 'confirm the cancellation' })).toBeVisible();
   expect(mutationStatus).toBe(200);
@@ -227,8 +227,8 @@ test('refresh resolves a lost cancellation response after the server committed i
 
   await page.getByRole('button', { name: 'Refresh appointment', exact: true }).click();
 
-  await expect(page.getByText('This appointment is cancelled.', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('appointment-status')).toHaveText('Cancelled');
+  await expect(page.getByRole('status').filter({ hasText: 'Your appointment has been cancelled.' })).toBeVisible();
+  await expect(page.getByTestId('appointment-status')).toHaveText('Appointment cancelled');
   await expect(page.getByRole('button', { name: 'Cancel appointment', exact: true })).toHaveCount(0);
   expect(await storedAppointments(email)).toHaveLength(1);
 });

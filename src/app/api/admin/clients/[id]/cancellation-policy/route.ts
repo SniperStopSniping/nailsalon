@@ -18,7 +18,7 @@ function errorResponse(error: unknown): Response {
   if (error instanceof CancellationPolicyError) {
     const status = error.code === 'CLIENT_NOT_FOUND' || error.code === 'EVENT_NOT_FOUND' ? 404 : 409;
     const message = error.code === 'POLICY_DISABLED'
-      ? 'Enable cancellation protection in Settings before requiring a deposit.'
+      ? 'Enable cancellation protection in Booking Rules & Policies before requiring a deposit.'
       : 'This record has changed. Reopen the client profile to refresh it.';
     return Response.json({ error: { code: error.code, message } }, { status });
   }

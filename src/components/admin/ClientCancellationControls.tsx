@@ -100,7 +100,7 @@ export function ClientCancellationControls({ salonSlug, clientId }: { salonSlug:
       </p>
       <p className="mt-1 text-sm leading-5 text-[var(--owner-muted)]">
         {!policy.enabled
-          ? 'Enable cancellation protection in Settings to require a deposit.'
+          ? 'Enable cancellation protection in Booking Rules & Policies to require a deposit.'
           : manuallyRequired
             ? 'Set by the owner. The non-refundable deposit goes toward each service.'
             : `A ${amount} non-refundable deposit applies after ${policy.threshold} same-day ${policy.threshold === 1 ? 'cancellation' : 'cancellations'}. No-shows are reviewed separately.`}

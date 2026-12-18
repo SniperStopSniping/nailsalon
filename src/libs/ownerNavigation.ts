@@ -1,7 +1,7 @@
 /** Browser-safe owner destinations. Aliases change navigation, never authority. */
 export const OWNER_MANAGEMENT_VIEWS = {
   'hours': ['home', 'working-hours', 'time-off', 'requests'],
-  'booking-rules': ['home', 'rules', 'policies'],
+  'booking-rules': ['home', 'rules', 'policies', 'cancellation-policy'],
   'plan-usage': ['home', 'billing', 'usage', 'plans', 'topup', 'history'],
   'help': ['home'],
 } as const;
@@ -34,6 +34,7 @@ const SETTINGS_ALIASES: Record<string, { app: string; view?: string }> = {
   'visibility': { app: 'team', view: 'permissions' },
   'booking': { app: 'booking-rules', view: 'rules' },
   'booking-policy': { app: 'booking-rules', view: 'policies' },
+  'cancellation-policy': { app: 'booking-rules', view: 'cancellation-policy' },
   'review-requests': { app: 'marketing', view: 'reviews' },
   'communications': { app: 'marketing', view: 'messages' },
   'smart-fit': { app: 'marketing', view: 'smart-fit' },

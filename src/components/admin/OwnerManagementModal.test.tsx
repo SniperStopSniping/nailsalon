@@ -130,6 +130,23 @@ describe('OwnerManagementModal', () => {
     expect(screen.queryByRole('button', { name: /team time-off requests/i })).not.toBeInTheDocument();
   });
 
+  it('opens cancellation protection from Booking Rules & Policies for the active salon', () => {
+    const modal = renderModal({ app: 'booking-rules' });
+    fireEvent.click(screen.getByRole('button', { name: /Cancellation protection/i }));
+    const query = queryOf(pushMock.mock.calls[0]![0]);
+
+    expect(query.get('salon')).toBe('isla');
+    expect(query.get('app')).toBe('booking-rules');
+    expect(query.get('view')).toBe('cancellation-policy');
+
+    state.query = query.toString();
+    modal.rerender(
+      <OwnerManagementModal app="booking-rules" salonSlug="isla" salonId="salon_1" isFreeSolo={false} teamAvailable={false} onClose={vi.fn()} />,
+    );
+
+    expect(screen.getByTestId('settings-modal')).toHaveTextContent('cancellation-policy');
+  });
+
   it('opens URL-backed Booking Rules leaves and returns a direct link to its contextual home', () => {
     state.query = 'salon=isla&client=client_9&returnTo=calendar&app=booking-rules&view=policies';
     renderModal({ app: 'booking-rules' });

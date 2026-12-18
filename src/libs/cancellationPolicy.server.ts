@@ -15,7 +15,6 @@ import type { DatabaseSessionHandle } from '@/libs/DB';
 import type { DepositsTransactionHandle } from '@/libs/deposits/depositsTransaction';
 import {
   appointmentAuditLogSchema as log,
-  appointmentDepositSchema as deposit,
   appointmentSchema as visit,
   auditLogSchema,
   salonClientSchema as client,
@@ -240,14 +239,21 @@ export async function recordNonRefundableDeposit(tx: DepositsTransactionHandle, 
 }
 
 async function paidPolicyDeposit(handle: ReadHandle, salonId: string, appointmentId: string) {
-  const [row] = await handle.select({ id: deposit.id }).from(deposit)
-    .innerJoin(log, and(
-      eq(log.salonId, deposit.salonId),
-      eq(log.appointmentId, deposit.appointmentId),
-      eq(log.action, 'cancellation_deposit_disclosed'),
-      eq(log.id, sql`'policy-deposit:' || ${deposit.id}`),
-    )).where(and(eq(deposit.salonId, salonId), eq(deposit.appointmentId, appointmentId), eq(deposit.status, 'paid'), isNull(deposit.refundedAt))).limit(1);
-  return row?.id;
+  const terms = await handle.select({ id: log.id }).from(log).where(and(
+    eq(log.salonId, salonId),
+    eq(log.appointmentId, appointmentId),
+    eq(log.action, 'cancellation_deposit_disclosed'),
+  ));
+  if (!terms.length) {
+    return undefined;
+  }
+  // Consult the same tenant-scoped deposit reader as the service credit
+  // and forfeiture paths. A replacement hold does not inherit these terms.
+  const { loadAppointmentDepositCreditRows } = await import('@/libs/depositCredit.server');
+  const deposits = await loadAppointmentDepositCreditRows({ salonId, appointmentId, database: handle });
+  return deposits.find(row =>
+    row.status === 'paid' && !row.refundedAt && terms.some(term => term.id === `policy-deposit:${row.id}`),
+  )?.id;
 }
 
 export async function getCancellationView(input: {

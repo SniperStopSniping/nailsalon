@@ -110,7 +110,7 @@ function CancellationReceipt({ view, clientName, salonName, technicianName, serv
 }
 
 export function ManageAppointmentActions(props: ManageAppointmentActionsProps) {
-  const { token, rescheduleUrl, appointmentStatus, isActive, salonPhone, cancellationView, children, calendar, technicianName, when, serviceName } = props;
+  const { token, rescheduleUrl, appointmentStatus, cancellationView, children, calendar, technicianName, when, serviceName, isActive, salonPhone } = props;
   const router = useRouter();
   const [status, setStatus] = useState<'idle' | 'working' | 'cancelled' | 'error'>('idle');
   const [result, setResult] = useState<CancellationView>();

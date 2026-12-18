@@ -1,6 +1,6 @@
 'use client';
 
-import { BookOpen, CreditCard, HelpCircle, Shield, SlidersHorizontal, Users } from 'lucide-react';
+import { BookOpen, CreditCard, HelpCircle, Shield, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -111,8 +111,9 @@ export function OwnerManagementModal({ app, salonSlug, salonId, isFreeSolo, team
   };
 
   if (app === 'booking-rules') {
-    if (view === 'rules' || view === 'policies') {
-      return <SettingsModal key={view} initialView={view === 'rules' ? 'booking' : 'booking-policy'} leafOnly leafBackLabel="Booking Rules & Policies" onClose={back} salonSlug={salonSlug} salonId={salonId} isFreeSolo={isFreeSolo} onOpenApp={onOpenApp} />;
+    if (view === 'rules' || view === 'policies' || view === 'cancellation-policy') {
+      const initialView = view === 'rules' ? 'booking' : view === 'policies' ? 'booking-policy' : 'cancellation-policy';
+      return <SettingsModal key={view} initialView={initialView} leafOnly leafBackLabel="Booking Rules & Policies" onClose={back} salonSlug={salonSlug} salonId={salonId} isFreeSolo={isFreeSolo} onOpenApp={onOpenApp} />;
     }
     return (
       <OwnerAppHub
@@ -123,6 +124,7 @@ export function OwnerManagementModal({ app, salonSlug, salonId, isFreeSolo, team
         items={[
           { id: 'rules', title: 'Booking rules', description: 'Minimum notice, buffers, time slots, confirmation and changes', icon: SlidersHorizontal },
           { id: 'policies', title: 'Client policies', description: 'Cancellation wording, acknowledgements and where policies appear', icon: Shield },
+          { id: 'cancellation-policy', title: 'Cancellation protection', description: 'Set the same-day cancellation limit and deposit amount', icon: ShieldCheck },
         ]}
       />
     );
