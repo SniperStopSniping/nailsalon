@@ -65,6 +65,7 @@ function perfect(overrides: {
   expectedLivemode?: boolean | null;
   collectionLive?: boolean;
   entitled?: boolean;
+  cancellationDepositCents?: number | null;
 } = {}) {
   return resolveDepositPolicy({
     settings: overrides.settings ?? settingsWith({ enabled: true, amountCents: 2500 }),
@@ -72,6 +73,7 @@ function perfect(overrides: {
     stripeAccount: overrides.stripeAccount === undefined ? goodAccount() : overrides.stripeAccount,
     expectedLivemode: overrides.expectedLivemode === undefined ? false : overrides.expectedLivemode,
     collectionLive: overrides.collectionLive ?? true,
+    cancellationDepositCents: overrides.cancellationDepositCents,
     ...(overrides.entitled === undefined ? {} : { entitled: overrides.entitled }),
   });
 }
@@ -144,6 +146,25 @@ describe('test 1d — what the ceiling does NOT close', () => {
 // =============================================================================
 
 describe('test 2 — one case per row of the effective-policy table', () => {
+  it('activates a client-specific cancellation deposit without ordinary deposit settings', () => {
+    const policy = perfect({ settings: {} as SalonSettings, cancellationDepositCents: 2500 });
+
+    expect(policy).toMatchObject({
+      active: true,
+      amountCents: 2500,
+      currency: DEPOSIT_CURRENCY,
+      nonRefundable: true,
+    });
+    expect(resolveDepositChargeForTotal(policy, 6000, { mode: 'disclosure' }))
+      .toMatchObject({ required: true, amountCents: 2500, nonRefundable: true });
+  });
+
+  it('keeps ordinary deposits refundable when no cancellation requirement applies', () => {
+    expect(perfect()).not.toHaveProperty('nonRefundable');
+    expect(resolveDepositChargeForTotal(perfect(), 6000, { mode: 'disclosure' }))
+      .not.toHaveProperty('nonRefundable');
+  });
+
   it('resolves active when every conjunct holds', () => {
     expect(perfect()).toEqual({ active: true, amountCents: 2500, currency: DEPOSIT_CURRENCY });
   });
@@ -477,6 +498,18 @@ describe('test 7 / 7b — the fingerprint round-trips and rejects every boundary
     expect(parseDepositDisclosureFingerprint(DEPOSIT_FINGERPRINT_NONE)).toBe(0);
   });
 
+  it('distinguishes a non-refundable cancellation deposit at the same amount', () => {
+    const ordinary: DepositCharge = { required: true, amountCents: 2500, currency: DEPOSIT_CURRENCY };
+    const cancellation: DepositCharge = { ...ordinary, nonRefundable: true };
+    const ordinaryFingerprint = buildDepositDisclosureFingerprint(ordinary);
+    const cancellationFingerprint = buildDepositDisclosureFingerprint(cancellation);
+
+    expect(cancellationFingerprint).toBe('deposit-v1:cad:2500:nr');
+    expect(cancellationFingerprint).not.toBe(ordinaryFingerprint);
+    expect(parseDepositDisclosureFingerprint(cancellationFingerprint)).toBe(2500);
+    expect(buildDepositDisclosure(cancellation)?.label).toContain('non-refundable');
+  });
+
   it('returns null for every malformed token — each is a security boundary', () => {
     for (const token of [
       undefined,
@@ -487,6 +520,7 @@ describe('test 7 / 7b — the fingerprint round-trips and rejects every boundary
       'deposit-v1:cad:-1',
       'deposit-v1:cad:2.5',
       'deposit-v1:cad:',
+      'deposit-v1:cad:2500:refundable',
     ]) {
       expect(parseDepositDisclosureFingerprint(token as string | undefined)).toBeNull();
     }

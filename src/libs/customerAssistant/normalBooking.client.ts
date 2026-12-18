@@ -193,6 +193,7 @@ export async function confirmNormalHandoffBooking(args: {
 }
 
 export const normalBookingErrorMessage = (reason: string): string => ({
+  deposit_unavailable: 'This booking requires a deposit. Online payment is unavailable right now. Please contact the salon for help.',
   handoff_missing: 'Your booking handoff could not be recovered. Reopen Help me choose before trying again.',
   handoff_expired: 'This service handoff has expired. Your selections are still here. Reopen Help me choose to review them again.',
   review_changed: 'The booking details have changed. Review the refreshed details before confirming again.',

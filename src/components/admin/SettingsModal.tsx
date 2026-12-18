@@ -55,6 +55,7 @@ import {
 } from 'react';
 
 import { useOwnerAdminFeatureFlags } from '@/app/[locale]/admin/OwnerAdminFeatureFlags';
+import { CancellationPolicySettings } from '@/components/admin/CancellationPolicySettings';
 import { CustomerPaymentDraftSettings } from '@/components/customerPayments/CustomerPaymentDraftSettings';
 import { CustomerPaymentLiveSettings } from '@/components/customerPayments/CustomerPaymentLiveSettings';
 import { LockedFeatureRow } from '@/components/ui/locked-feature-row';
@@ -1768,6 +1769,7 @@ type SettingsView
   | 'legacy-themes'
   | 'booking'
   | 'booking-policy'
+  | 'cancellation-policy'
   | 'booking-flow'
   | 'smart-fit'
   | 'payments'
@@ -1798,6 +1800,7 @@ const SETTINGS_VIEW_IDS: readonly SettingsView[] = [
   'legacy-themes',
   'booking',
   'booking-policy',
+  'cancellation-policy',
   'booking-flow',
   'smart-fit',
   'payments',
@@ -1833,6 +1836,7 @@ const VIEW_TITLES: Record<SettingsView, string> = {
   'legacy-themes': 'Legacy Page Themes',
   'booking': 'Booking rules',
   'booking-policy': 'Booking policy',
+  'cancellation-policy': 'Cancellation protection',
   'booking-flow': 'Booking flow',
   'smart-fit': 'Smart Fit discounts',
   'payments': 'Payments & taxes',
@@ -3912,6 +3916,7 @@ export function SettingsModal({
             { title: 'Availability', description: bookingConfigLoading ? 'Buffer, time slots and booking notice' : `${bookingConfigForm.slotIntervalMinutes} minute slots · ${formatMinimumNotice(bookingConfigForm.minimumNoticeMinutes)} notice`, icon: CalendarClock, onClick: () => openView('booking') },
             { title: 'Booking Rules', description: 'Automatic confirmation or owner approval', icon: Check, onClick: () => openView('booking') },
             { title: 'Client Policies', description: bookingExperienceLoading ? 'Policy wording and acknowledgments' : bookingExperienceDraft.policy.enabled ? 'Policy enabled' : 'Policy off', icon: Shield, onClick: () => openView('booking-policy') },
+            { title: 'Cancellation protection', description: 'Same-day cancellations and client deposits', icon: Shield, onClick: () => openView('cancellation-policy') },
             ...(!isFreeSolo ? [{ title: 'Booking Flow', description: 'Service, technician, date/time and confirmation order', icon: ListOrdered, onClick: () => openBookingPagePanel('flow') }] : []),
             { title: 'Smart Fit', description: 'Fill useful schedule gaps with controlled discounts', icon: Gift, onClick: () => openView('smart-fit') },
           ]}
@@ -4077,6 +4082,12 @@ export function SettingsModal({
               }}
               onSave={() => void saveBookingPolicy()}
             />
+          </Section>
+        )}
+
+        {view === 'cancellation-policy' && salonSlug && (
+          <Section title="Cancellation protection" footer="Set the salon-wide rule. Individual clients can be forgiven, required to pay a deposit, or blocked from their client profile.">
+            <CancellationPolicySettings salonSlug={salonSlug} />
           </Section>
         )}
 

@@ -389,6 +389,7 @@ export type StoredBookingExperience = {
  * Includes module enable/disable toggles and visibility policy.
  */
 export type SalonSettings = {
+  cancellationPolicy?: import('@/libs/cancellationPolicy').CancellationPolicy;
   // Booking behavior
   allowSameDayBooking?: boolean; // default: true
   requireDepositForNew?: boolean; // default: false

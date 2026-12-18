@@ -5,6 +5,8 @@ import { materializeAppointmentLifecycle } from '@/libs/communicationMaterializa
 
 vi.mock('@/libs/communicationMaterialization', () => ({ materializeAppointmentLifecycle: vi.fn(async () => []) }));
 vi.mock('server-only', () => ({}));
+const recordClientCancellation = vi.hoisted(() => vi.fn());
+vi.mock('@/libs/cancellationPolicy.server', () => ({ recordClientCancellation }));
 
 const {
   requireAppointmentAccess,
@@ -535,6 +537,7 @@ describe('appointment detail route auth', () => {
     );
     const body = await response.json();
 
+    expect(recordClientCancellation).toHaveBeenCalledTimes(1);
     expect(response.status).toBe(200);
     expect(updateAppointmentStatus).not.toHaveBeenCalled();
     expect(transaction).toHaveBeenCalledTimes(1);
@@ -1358,6 +1361,7 @@ describe('appointment detail route auth', () => {
       { params: Promise.resolve({ id: 'appt_1' }) },
     );
 
+    expect(recordClientCancellation).not.toHaveBeenCalled();
     expect(response.status).toBe(200);
     expect(lockOperationalSalonClientContactWithHandle).toHaveBeenCalledWith(
       expect.anything(),

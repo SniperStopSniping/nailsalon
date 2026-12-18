@@ -9,10 +9,12 @@ import { buildAppointmentManageUrl } from '@/libs/appointmentManageUrl';
 import { resolveBookingConfigFromSettings } from '@/libs/bookingConfig';
 import { loadBookingEmailFinancialSummary } from '@/libs/bookingEmailFinancialSummary.server';
 import { loadBookingPolicy } from '@/libs/bookingPolicy';
-import { sendAppointmentOperationalEmailOnce } from '@/libs/clientLifecycleStabilization';
+import { recordClientCancellation } from '@/libs/cancellationPolicy.server';
+import { lockTerminalSalonClientWithHandle, sendAppointmentOperationalEmailOnce } from '@/libs/clientLifecycleStabilization';
 import { assertCustomerPaymentLifecycleMutable, CustomerPaymentLifecycleBlockedError, customerPaymentLifecycleBlockedResponse } from '@/libs/customerPayments/server/lifecycleGuard';
 import { customerPaymentReservationBlockedResponse, isCustomerPaymentReservationBlocked } from '@/libs/customerPayments/server/reservationGuard';
 import { db } from '@/libs/DB';
+import { DepositForfeitureBlockedError } from '@/libs/deposits/depositForfeiture';
 import type { GoogleCalendarBusyWindow } from '@/libs/googleCalendar';
 import {
   enqueueGoogleCalendarAppointmentMutation,
@@ -619,26 +621,35 @@ export async function PATCH(request: Request, context: { params: Promise<{ token
   // A valid customer capability can cancel any pending/confirmed appointment,
   // including last-minute changes. The locked status check below is authoritative.
 
-  let cancelled;
+  let result;
   try {
-    cancelled = await db.transaction(async (tx) => {
+    result = await db.transaction(async (tx) => {
+      // Match the booking and owner paths' client -> appointment -> deposit
+      // lock order. Two cancellations for one client must observe one another.
+      const clientId = managed.capability.appointment.salonClientId;
+      if (clientId) {
+        await lockTerminalSalonClientWithHandle(tx, { salonId: managed.capability.salonId, clientId, allowArchived: true });
+      }
       const [locked] = await tx.select().from(appointmentSchema).where(and(
         eq(appointmentSchema.id, managed.capability.appointmentId),
         eq(appointmentSchema.salonId, managed.capability.salonId),
       )).for('update').limit(1);
-      if (!locked || !['pending', 'confirmed'].includes(locked.status)) {
+      if (!locked || locked.deletedAt || locked.salonClientId !== clientId || !['pending', 'confirmed'].includes(locked.status)) {
         return null;
       }
       await assertCustomerPaymentLifecycleMutable(tx, managed.capability.salonId, managed.capability.appointmentId);
+      const cancelledAt = new Date();
       const mutationVersion = new Date(Math.max(
-        Date.now(),
+        cancelledAt.getTime(),
         locked.updatedAt.getTime() + 1,
       ));
       const [terminalAppointment] = await tx
         .update(appointmentSchema)
         .set({
           status: 'cancelled',
-          cancelReason: body.reason?.trim() || 'client_request',
+          cancelReason: 'client_request',
+          canvasState: 'cancelled',
+          canvasStateUpdatedAt: mutationVersion,
           updatedAt: mutationVersion,
         })
         .where(and(
@@ -651,6 +662,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ token
         return null;
       }
 
+      const cancellation = await recordClientCancellation(tx, terminalAppointment, cancelledAt);
       const { materializeAppointmentLifecycle } = await import('@/libs/communicationMaterialization');
       await materializeAppointmentLifecycle({
         tx,
@@ -669,7 +681,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ token
         mutationVersion: terminalAppointment.updatedAt,
         googleCalendarEventId: terminalAppointment.googleCalendarEventId,
       });
-      return terminalAppointment;
+      return { cancelled: terminalAppointment, cancellation };
     });
   } catch (error) {
     if (isCustomerPaymentReservationBlocked(error)) {
@@ -678,11 +690,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ token
     if (error instanceof CustomerPaymentLifecycleBlockedError) {
       return customerPaymentLifecycleBlockedResponse(error);
     }
+    if (error instanceof DepositForfeitureBlockedError) {
+      return Response.json({ error: { code: error.code, message: 'Please contact the salon to review your deposit before cancelling.' } }, { status: 409 });
+    }
     throw error;
   }
-  if (!cancelled) {
+  if (!result) {
     return Response.json({ error: { code: 'APPOINTMENT_NOT_ACTIVE', message: 'This appointment is no longer active.' } }, { status: 409 });
   }
+
+  const { cancelled, cancellation } = result;
 
   // The capability remains valid so the customer can see the cancellation.
   // Revoke any other stale capabilities for the same appointment.
@@ -746,5 +763,5 @@ export async function PATCH(request: Request, context: { params: Promise<{ token
     });
   }
 
-  return Response.json({ data: { status: 'cancelled' } });
+  return Response.json({ data: { status: 'cancelled', cancellation } });
 }

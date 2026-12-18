@@ -74,7 +74,11 @@ export async function POST(request: Request, context: { params: Promise<{ salonI
     }
   }
   try {
+    let depositUnavailable = false;
     const preparedMaterial = await prepareCustomerBookingQuote({
+      onDepositUnavailable: () => {
+        depositUnavailable = true;
+      },
       salon,
       features: salon.features as SalonFeatures | null,
       selection: { baseServiceId: booking.baseServiceId, selectedAddOns: booking.selectedAddOns },
@@ -87,7 +91,7 @@ export async function POST(request: Request, context: { params: Promise<{ salonI
       campaignToken: booking.campaignToken,
     });
     if (!preparedMaterial) {
-      return fail('slot_unavailable');
+      return depositUnavailable ? fail('deposit_unavailable', 503) : fail('slot_unavailable');
     }
     let manualConfirmationContext = flow.manualConfirmationContext;
     if (!manualConfirmationContext && sourceCapability && preparedMaterial.review.manualConfirmationItems?.length) {

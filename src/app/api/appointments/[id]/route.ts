@@ -11,6 +11,7 @@ import {
   SlotConflictError,
 } from '@/libs/bookingConflictGuard';
 import { sendBookingNotificationsForAppointmentCancelled } from '@/libs/bookingNotifications';
+import { recordClientCancellation } from '@/libs/cancellationPolicy.server';
 import {
   ClientLifecycleStabilizationError,
   lockOperationalSalonClientContactWithHandle,
@@ -606,8 +607,9 @@ export async function PATCH(request: Request, props: { params: Promise<{ id: str
             const pointsToRefund = pointsRedeemedFromNotes(
               lockedAppointment.notes,
             );
+            const cancelledAt = new Date();
             const now = new Date(Math.max(
-              Date.now(),
+              cancelledAt.getTime(),
               lockedAppointment.updatedAt.getTime() + 1,
             ));
             const [cancelledAppointment] = await tx
@@ -615,6 +617,8 @@ export async function PATCH(request: Request, props: { params: Promise<{ id: str
               .set({
                 status: 'cancelled',
                 cancelReason: requestedReason,
+                canvasState: 'cancelled',
+                canvasStateUpdatedAt: now,
                 updatedAt: now,
               })
               .where(
@@ -664,6 +668,12 @@ export async function PATCH(request: Request, props: { params: Promise<{ id: str
                 conflictStatus: currentAppointment?.status ?? 'missing',
                 operationalClientPhone: currentPhone,
               };
+            }
+
+            // Staff can select "client request" too. Only authenticated
+            // customer actions affect attendance or non-refundable terms.
+            if (access.actorRole === 'client') {
+              await recordClientCancellation(tx, cancelledAppointment, cancelledAt);
             }
 
             const [linkedReward] = await tx

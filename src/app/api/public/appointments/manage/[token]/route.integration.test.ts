@@ -12,6 +12,13 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { retryBookingRecoveryEmail } from '@/libs/bookingRecoveryEmail';
+import {
+  changeClientCancellationPolicy,
+  getCancellationView,
+  getClientCancellationHistory,
+  recordNonRefundableDeposit,
+  resolveCancellationDepositRequirement,
+} from '@/libs/cancellationPolicy.server';
 import { sendAppointmentOperationalEmailOnce } from '@/libs/clientLifecycleStabilization';
 import { retryCustomerBookingConfirmationEmail } from '@/libs/customerBookingEmail';
 import { createOpaqueToken } from '@/libs/lusterSecurity';
@@ -1055,5 +1062,147 @@ describe('customer payment lifecycle cancellation fence', () => {
     expect(await customerDeliveriesFor(appointmentId)).toEqual([]);
     expect(sendTransactionalEmailDetailed).not.toHaveBeenCalled();
     expect(sendTransactionalEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe('calendar-day cancellation controls', () => {
+  const policy = { enabled: true, threshold: 2, amountCents: 2500 };
+  const identity = { salonId: SALON_ID, clientId: CLIENT_ID };
+  const getHistory = () => getClientCancellationHistory(db, identity);
+  const change = (action: 'forgive' | 'remove' | 'require', appointmentId?: string) =>
+    db.transaction(tx => changeClientCancellationPolicy(tx, { ...identity, actorId: 'owner', action, appointmentId }));
+  const requirement = () => resolveCancellationDepositRequirement({
+    salonId: SALON_ID,
+    settings: { cancellationPolicy: policy },
+    phone: '+1 416 555 9876',
+    handle: db,
+  });
+  const cancel = (token: string) => PATCH(cancelRequest(), { params: Promise.resolve({ token }) });
+
+  const settings = { booking: { timezone: 'America/Toronto' }, cancellationPolicy: policy };
+
+  beforeEach(async () => {
+    await db.update(schema.salonSchema).set({ settings }).where(eq(schema.salonSchema.id, SALON_ID));
+  });
+
+  it('attributes only winning customer actions and lets the owner forgive or require independently', async () => {
+    const startTime = new Date();
+    const first = await seedAppointmentWithToken({ startTime });
+    const other = await seedAppointmentWithToken({ startTime, status: 'cancelled', cancelReason: 'client_request' });
+    const responses = await Promise.all([cancel(first.token), cancel(first.token)]);
+
+    expect(responses.map(response => response.status).sort()).toEqual([200, 409]);
+
+    const success = await responses.find(response => response.status === 200)!.json();
+
+    expect(success.data.cancellation).toMatchObject({ sameDay: true, clientCancelled: true, sameDayCount: 1, depositRequired: false });
+    expect(await requirement()).toBeNull();
+    expect((await getHistory()).events.map(event => event.appointmentId)).toEqual([first.appointmentId]);
+    await expect(change('forgive', other.appointmentId)).rejects.toMatchObject({ code: 'EVENT_NOT_FOUND' });
+
+    const second = await seedAppointmentWithToken({ startTime });
+    const result = await PATCH(new Request('http://localhost/manage', {
+      method: 'PATCH',
+      body: JSON.stringify({ action: 'cancel', reason: 'rescheduled' }),
+    }), { params: Promise.resolve({ token: second.token }) });
+
+    expect((await result.json()).data.cancellation).toMatchObject({ sameDay: true, sameDayCount: 2, depositRequired: true });
+    expect(await requirement()).toBe(2500);
+
+    const [saved] = await db.select().from(schema.appointmentSchema).where(eq(schema.appointmentSchema.id, second.appointmentId));
+
+    expect(saved?.cancelReason).toBe('client_request');
+
+    const restored = await getCancellationView({ salonId: SALON_ID, settings, appointment: saved!, timeZone: 'America/Toronto' }, db);
+
+    expect(restored).toMatchObject({ sameDay: true, depositRequired: true, sameDayCount: 2 });
+
+    const advance = await seedAppointmentWithToken();
+    const advanceResponse = await cancel(advance.token);
+
+    expect((await advanceResponse.json()).data.cancellation).toMatchObject({ sameDay: false, sameDayCount: 0 });
+    expect(await requirement()).toBe(2500);
+    expect(await change('forgive', first.appointmentId)).toMatchObject({ sameDayCount: 1, depositRequired: false });
+    expect(await change('forgive', first.appointmentId)).toMatchObject({ sameDayCount: 1 });
+    expect(await change('require')).toMatchObject({ manuallyRequired: true, depositRequired: true });
+    expect(await requirement()).toBe(2500);
+    expect(await change('remove')).toMatchObject({ manuallyRequired: false, sameDayCount: 0, depositRequired: false });
+    expect(await requirement()).toBeNull();
+    await expect(getClientCancellationHistory(db, { salonId: 'other', clientId: CLIENT_ID })).rejects.toMatchObject({ code: 'CLIENT_NOT_FOUND' });
+
+    const [profile] = await db.select().from(schema.salonClientSchema).where(eq(schema.salonClientSchema.id, CLIENT_ID));
+
+    expect(profile).toMatchObject({ lateCancelCount: 0, lastLateCancelAt: null, isBlocked: false });
+  });
+
+  it('keeps no-shows separate, automatically drops corrections and ignores reactivated cancellations', async () => {
+    const before = await getHistory();
+    const missed = await seedAppointmentWithToken({ status: 'no_show', cancelReason: 'no_show' });
+
+    expect(await getHistory()).toMatchObject({ noShowCount: before.noShowCount + 1, sameDayCount: 0, depositRequired: false });
+
+    await db.update(schema.appointmentSchema).set({ status: 'cancelled', cancelReason: 'admin_correction' })
+      .where(eq(schema.appointmentSchema.id, missed.appointmentId));
+
+    expect((await getHistory()).noShowCount).toBe(before.noShowCount);
+
+    const reopened = await seedAppointmentWithToken({ startTime: new Date() });
+
+    expect((await cancel(reopened.token)).status).toBe(200);
+    expect((await getHistory()).sameDayCount).toBe(1);
+
+    await db.update(schema.appointmentSchema).set({ status: 'confirmed', canvasState: 'waiting', canvasStateUpdatedAt: null, cancelReason: null })
+      .where(eq(schema.appointmentSchema.id, reopened.appointmentId));
+
+    expect((await getHistory()).sameDayCount).toBe(0);
+
+    await db.update(schema.appointmentSchema).set({ status: 'cancelled', cancelReason: 'client_request' })
+      .where(eq(schema.appointmentSchema.id, reopened.appointmentId));
+
+    expect((await getHistory()).sameDayCount).toBe(0);
+  });
+
+  it.each([true, false])('retains only a paid deposit disclosed as non-refundable (%s), even after an opt-out', async (nonRefundable) => {
+    const { appointmentId, token } = await seedAppointmentWithToken({ invoiceCurrency: 'CAD' });
+    const depositId = `deposit_${appointmentId}`;
+    await db.insert(schema.appointmentDepositSchema).values({
+      id: depositId,
+      salonId: SALON_ID,
+      appointmentId,
+      amountCents: 2500,
+      disclosedAmountCents: 2500,
+      currency: 'cad',
+      status: 'paid',
+      stripeAccountId: 'acct_fixture',
+      stripeCheckoutSessionId: `cs_${appointmentId}`,
+      stripePaymentIntentId: `pi_${appointmentId}`,
+      collectedAt: new Date(),
+    });
+    if (nonRefundable) {
+      await db.transaction(tx => recordNonRefundableDeposit(tx, { salonId: SALON_ID, appointmentId, depositId }));
+    }
+    await db.update(schema.salonSchema).set({ settings: { cancellationPolicy: { ...policy, enabled: false } } })
+      .where(eq(schema.salonSchema.id, SALON_ID));
+    const response = await cancel(token);
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).data.cancellation).toMatchObject({ sameDay: false, nonRefundableDeposit: nonRefundable });
+    expect((await cancel(token)).status).toBe(409);
+
+    const [row] = await db.select().from(schema.appointmentDepositSchema).where(eq(schema.appointmentDepositSchema.id, depositId));
+
+    expect(Boolean(row?.forfeitedAt)).toBe(nonRefundable);
+    expect(Boolean(row?.forfeitureTaxSnapshot)).toBe(nonRefundable);
+
+    const audit = await db.select().from(schema.appointmentAuditLogSchema).where(and(
+      eq(schema.appointmentAuditLogSchema.appointmentId, appointmentId),
+      eq(schema.appointmentAuditLogSchema.action, 'deposit_forfeited'),
+    ));
+
+    expect(audit).toHaveLength(nonRefundable ? 1 : 0);
+
+    if (nonRefundable) {
+      expect(audit[0]?.newValue?.trigger).toBe('client_cancellation');
+    }
   });
 });

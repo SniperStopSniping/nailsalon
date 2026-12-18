@@ -202,6 +202,16 @@ const networkRisk = vi.hoisted(() => ({
     Promise.resolve(args.handle ? networkRisk.inTransaction : networkRisk.preflight)),
 }));
 
+const cancellationPolicy = vi.hoisted(() => ({
+  required: null as number | null,
+  resolve: vi.fn(() => Promise.resolve(cancellationPolicy.required)),
+}));
+
+vi.mock('@/libs/cancellationPolicy.server', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/libs/cancellationPolicy.server')>()),
+  resolveCancellationDepositRequirement: cancellationPolicy.resolve,
+}));
+
 vi.mock('@/libs/networkNoShowDeposit.server', () => ({
   resolveNetworkNoShowDepositRequirement: networkRisk.resolveNetworkNoShowDepositRequirement,
 }));
@@ -379,6 +389,7 @@ beforeEach(async () => {
   deposits.chargeOverride = null;
   networkRisk.preflight = false;
   networkRisk.inTransaction = false;
+  cancellationPolicy.required = null;
   deposits.createDepositCheckoutSession.mockResolvedValue({
     ok: true,
     session: {
@@ -511,6 +522,67 @@ describe('network no-show deposit requirement at the appointment boundary', () =
     expect(response.status).toBe(201);
     expect(await depositRows()).toHaveLength(0);
     expect(networkRisk.resolveNetworkNoShowDepositRequirement).not.toHaveBeenCalled();
+  });
+});
+
+describe('cancellation-policy deposit disclosure at the appointment boundary', () => {
+  it('rejects a same-amount ordinary fingerprint, then creates one non-refundable hold with :nr', async () => {
+    cancellationPolicy.required = 2500;
+    seedPolicy(ACTIVE_POLICY);
+    seedChargeReady(true);
+    deposits.getDepositPolicyForSalon.mockImplementation(async (args: { cancellationDepositCents?: number | null }) => ({
+      ...(deposits.scopeRead as Record<string, unknown>),
+      ...(args.cancellationDepositCents ? { nonRefundable: true } : {}),
+    }));
+    deposits.resolveDepositPolicy.mockImplementation((args: { cancellationDepositCents?: number | null }) => ({
+      ...(deposits.inTxPolicy as Record<string, unknown>),
+      ...(args.cancellationDepositCents ? { nonRefundable: true } : {}),
+    }));
+    setClientSession(freshPhone());
+    const startTime = at(futureDate(30), '11:00').toISOString();
+
+    const stale = await postBooking({
+      startTime,
+      expectedDepositFingerprint: 'deposit-v1:cad:2500',
+    });
+
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error.code).toBe('DEPOSIT_CHANGED');
+    expect(await appointmentRows()).toHaveLength(0);
+    expect(await depositRows()).toHaveLength(0);
+
+    const current = await postBooking({
+      startTime,
+      expectedDepositFingerprint: 'deposit-v1:cad:2500:nr',
+    });
+
+    expect(current.status).toBe(201);
+    expect((await current.json()).data.deposit).toMatchObject({ required: true, amountCents: 2500 });
+    expect(await appointmentRows()).toHaveLength(1);
+
+    const policyAudit = await db.select().from(schema.appointmentAuditLogSchema)
+      .where(eq(schema.appointmentAuditLogSchema.action, 'cancellation_deposit_disclosed'));
+
+    expect(policyAudit).toHaveLength(1);
+    expect(policyAudit[0]!.newValue?.depositId).toBe((await depositRows())[0]!.id);
+    expect(await depositRows()).toHaveLength(1);
+  });
+
+  it('fails closed when a cancellation deposit is required but Connect cannot charge', async () => {
+    cancellationPolicy.required = 2500;
+    seedPolicy(ACTIVE_POLICY);
+    seedChargeReady(false);
+    setClientSession(freshPhone());
+
+    const response = await postBooking({
+      startTime: at(futureDate(31), '11:00').toISOString(),
+      expectedDepositFingerprint: 'deposit-v1:cad:2500:nr',
+    });
+
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe('DEPOSITS_TEMPORARILY_UNAVAILABLE');
+    expect(await appointmentRows()).toHaveLength(0);
+    expect(await depositRows()).toHaveLength(0);
   });
 });
 

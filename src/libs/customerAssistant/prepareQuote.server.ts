@@ -3,6 +3,7 @@ import 'server-only';
 import { resolveBookingConfigFromSettings } from '@/libs/bookingConfig';
 import { resolveRequiredBookingPolicy } from '@/libs/bookingPolicyAcknowledgment';
 import { type BookingSmsConsentInput, resolveBookingSmsConsentDecision, resolveBookingSmsMode } from '@/libs/bookingSmsConsent';
+import { resolveCancellationDepositRequirement } from '@/libs/cancellationPolicy.server';
 import { computeCheckoutTotals } from '@/libs/checkoutTotals';
 import { buildDepositDisclosure, buildDepositDisclosureFingerprint, resolveDepositChargeForTotal } from '@/libs/depositPolicy';
 import { getDepositPolicyForSalon } from '@/libs/depositPolicy.server';
@@ -53,6 +54,7 @@ export async function prepareCustomerBookingQuote(args: {
   /** Opaque guest capability. It is resolved server-side and never stored in material. */
   campaignToken?: string;
   now?: Date;
+  onDepositUnavailable?: () => void;
 }): Promise<CustomerBookingMaterial | null> {
   const now = args.now ?? new Date();
   const settings = (args.salon.settings as SalonSettings | null | undefined) ?? null;
@@ -133,10 +135,19 @@ export async function prepareCustomerBookingQuote(args: {
     phone: args.contact.phone,
     email: args.contact.email,
   });
+  const cancellationDepositCents = await resolveCancellationDepositRequirement({
+    salonId: args.salon.id,
+    settings,
+    phone: args.contact.phone,
+  });
   const [location, depositPolicy] = await Promise.all([
     args.locationId ? getLocationById(args.locationId, args.salon.id) : getPrimaryLocation(args.salon.id),
-    getDepositPolicyForSalon({ salonId: args.salon.id, salon: args.salon, networkRiskRequired }),
+    getDepositPolicyForSalon({ salonId: args.salon.id, salon: args.salon, networkRiskRequired, ...(cancellationDepositCents !== null ? { cancellationDepositCents } : {}) }),
   ]);
+  if (cancellationDepositCents !== null && !depositPolicy.active) {
+    args.onDepositUnavailable?.();
+    return null;
+  }
   if (args.locationId && !location) {
     return null;
   }

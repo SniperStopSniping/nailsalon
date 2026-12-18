@@ -83,6 +83,10 @@ import {
   shouldRecordBookingSmsConsent,
   usesSeparatedBookingSmsConsent,
 } from '@/libs/bookingSmsConsent';
+import {
+  recordNonRefundableDeposit,
+  resolveCancellationDepositRequirement,
+} from '@/libs/cancellationPolicy.server';
 import type { CatalogSelectionInput } from '@/libs/catalogDomain';
 import type {
   CatalogConflictPayload,
@@ -4183,9 +4187,16 @@ async function createAppointmentFromRequestCore(
       accountSnapshot: DepositAccountSnapshot;
       stripeAccountId: string;
     };
+    let cancellationDepositCents: number | null = null;
     let networkRiskRequired = false;
     if (isNewPublicBooking) {
       try {
+        cancellationDepositCents = await resolveCancellationDepositRequirement({
+          salonId: salon.id,
+          settings: salon.settings as SalonSettings | null,
+          phone: normalizedPhone,
+          clientId: preliminaryCanonicalIdentity?.terminal.id ?? null,
+        });
         networkRiskRequired = await resolveNetworkNoShowDepositRequirement({
           salonId: salon.id,
           settings: salon.settings as SalonSettings | null,
@@ -4210,6 +4221,7 @@ async function createAppointmentFromRequestCore(
         salonId: salon.id,
         salon,
         networkRiskRequired,
+        ...(cancellationDepositCents !== null ? { cancellationDepositCents } : {}),
       });
 
       if (!isNewPublicBooking) {
@@ -4232,7 +4244,7 @@ async function createAppointmentFromRequestCore(
           ? 'enter'
           : classifyDepositScope(depositScopeRead.reason, depositWasDisclosed);
 
-        if (decision === 'refuse_undetermined') {
+        if (decision === 'refuse_undetermined' || (cancellationDepositCents !== null && decision === 'skip')) {
           // R0. No refreshAccountReadiness call, no transaction opened, no
           // appointment row at all, no deposit row, no Stripe call.
           return depositsTemporarilyUnavailableResponse();
@@ -4274,6 +4286,7 @@ async function createAppointmentFromRequestCore(
     const assertAnonymousDepositDisclosureInTx = (
       configuration: LockedBookingFinancialConfiguration,
       currentNetworkRiskRequired = false,
+      currentCancellationDepositCents: number | null = null,
     ): void => {
       if (access.kind !== 'anonymous_customer' || !customerBookingOperation) {
         return;
@@ -4283,6 +4296,7 @@ async function createAppointmentFromRequestCore(
         settings: configuration.settings,
         features: configuration.features,
         networkRiskRequired: currentNetworkRiskRequired,
+        cancellationDepositCents: currentCancellationDepositCents,
         stripeAccount: depositBranch?.accountSnapshot ?? null,
         // Without the pre-transaction readiness snapshot, a newly enabled
         // deposit setting cannot be priced safely. Treat that as a changed
@@ -4756,6 +4770,15 @@ async function createAppointmentFromRequestCore(
             }
 
             await finalizeBookingPricingInTx(tx, lockedSalonClient, lockedBookingConfiguration.invoiceCurrency);
+            const currentCancellationDepositCents = !googleReviewEvent
+              ? await resolveCancellationDepositRequirement({
+                salonId: salon.id,
+                settings: lockedBookingConfiguration.settings,
+                phone: normalizedPhone,
+                clientId: lockedSalonClient.id,
+                handle: tx,
+              })
+              : null;
             const currentNetworkRiskRequired = isNewPublicBooking
               ? await resolveNetworkNoShowDepositRequirement({
                 salonId: salon.id,
@@ -4765,11 +4788,15 @@ async function createAppointmentFromRequestCore(
                 handle: tx,
               })
               : false;
-            // A newly applicable policy needs a fresh disclosed review and readiness snapshot.
-            if (currentNetworkRiskRequired && !depositBranch) {
-              throw new DepositsUnavailableError('network_policy_changed');
+            if (currentCancellationDepositCents !== null && !isNewPublicBooking) {
+              // Staff tools cannot present client terms or collect a secure
+              // checkout. Do not create an unpaid exception behind the owner's back.
+              throw new DepositsUnavailableError('online_booking_required');
             }
-            assertAnonymousDepositDisclosureInTx(lockedBookingConfiguration, currentNetworkRiskRequired);
+            if ((currentNetworkRiskRequired || currentCancellationDepositCents !== null) && !depositBranch) {
+              throw new DepositsUnavailableError('deposit_policy_changed');
+            }
+            assertAnonymousDepositDisclosureInTx(lockedBookingConfiguration, currentNetworkRiskRequired, currentCancellationDepositCents);
             const bookingTaxSnapshot
               = assertCurrentBookingFinancialQuote(lockedBookingConfiguration);
 
@@ -4792,6 +4819,7 @@ async function createAppointmentFromRequestCore(
             if (depositBranch) {
               const depositPolicy = resolveDepositPolicy({
                 settings: lockedBookingConfiguration.settings,
+                cancellationDepositCents: currentCancellationDepositCents,
                 features: lockedBookingConfiguration.features,
                 networkRiskRequired: currentNetworkRiskRequired,
                 stripeAccount: depositBranch.accountSnapshot,
@@ -4800,6 +4828,10 @@ async function createAppointmentFromRequestCore(
                 // gets created against a test-mode binding.
                 expectedLivemode: EXPECTED_LIVEMODE,
               });
+
+              if (currentCancellationDepositCents !== null && !depositPolicy.active) {
+                throw new DepositsUnavailableError('cancellation_policy_unavailable');
+              }
 
               let charge;
               try {
@@ -4865,6 +4897,8 @@ async function createAppointmentFromRequestCore(
                 if (
                   disclosedDepositCents === null
                   || charge.amountCents > disclosedDepositCents
+                  // An equal amount under new non-refundable terms also needs consent.
+                  || (charge.nonRefundable && data.expectedDepositFingerprint !== fingerprint)
                 ) {
                   throw new DepositChangedError(charge.amountCents, fingerprint);
                 }
@@ -5035,6 +5069,13 @@ async function createAppointmentFromRequestCore(
                 // columns admit NULLs, so "unique Checkout Session id" holds.
                 stripeCheckoutSessionId: null,
               });
+              if (currentCancellationDepositCents !== null) {
+                await recordNonRefundableDeposit(tx, {
+                  salonId: salon.id,
+                  appointmentId: createdAppointment.id,
+                  depositId,
+                });
+              }
 
               committedDepositPlan = {
                 depositId,
@@ -5321,6 +5362,12 @@ async function createAppointmentFromRequestCore(
           return Response.json({ error: { code: 'ANONYMOUS_CUSTOMER_ACCESS_INVALID', message: 'Customer booking confirmation is unavailable.' } } satisfies ErrorResponse, { status: 400 });
         }
         if (error instanceof DepositsUnavailableError) {
+          if (error.stage === 'online_booking_required') {
+            return Response.json({ error: {
+              code: 'CLIENT_DEPOSIT_REQUIRED',
+              message: 'This client needs to book online to pay their deposit. An owner can remove the requirement in Clients.',
+            } } satisfies ErrorResponse, { status: 409 });
+          }
           // R2/R3/R4. The transaction aborted, so there is NO appointment row
           // and NO deposit row — which is the assertion the tests make, because
           // "an appointment exists with no deposit" is precisely the free
