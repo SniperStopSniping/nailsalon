@@ -3111,7 +3111,9 @@ export function BookConfirmClient({
           || errorCode === 'DEPOSIT_CHECKOUT_UNAVAILABLE'
         ) {
           throw new CustomerSafeBookingError(
-            'We could not reach the payment provider just now. We’re checking your booking before another attempt.',
+            hasClientPolicy && errorCode === 'DEPOSITS_TEMPORARILY_UNAVAILABLE'
+              ? 'Online deposits are unavailable right now. Please contact the salon for help with your booking.'
+              : 'We could not reach the payment provider just now. We’re checking your booking before another attempt.',
           );
         }
 
@@ -3211,7 +3213,7 @@ export function BookConfirmClient({
     } finally {
       setIsBooking(false);
     }
-  }, [addOns, salonName, salonTimeZone, technician, displayedConfirmationMode, isAssistantHandoff, bookingFlowMarker, salonId, recoveringHandoff, publicRecoveryPending, resolvedTotalPriceCents, totalDuration, locale, routeSalonSlug, router, catalogAcknowledgment, acknowledgmentRequired, baseServiceId, bookingBasket, basketReviewFingerprint, bookingTotals, campaignPromotionPreview, campaignToken, nextVisitQuoteExpectation, canonicalStartTime, checkPublicRecovery, completeManualBooking, currency, dateStr, displayedDeposit?.label, displayedPolicy, guestEmail, guestName, guestPhone, location, manageToken, originalAppointmentId, policyAcknowledged, salonSlug, selectedAddOns, services, smartFitOffer, smsConsent, smsConsentSelection, promotionsConsent, smsBookingDefault, submittedDepositFingerprint, taxConfigurationIdentity, techId, timeStr]);
+  }, [addOns, hasClientPolicy, salonName, salonTimeZone, technician, displayedConfirmationMode, isAssistantHandoff, bookingFlowMarker, salonId, recoveringHandoff, publicRecoveryPending, resolvedTotalPriceCents, totalDuration, locale, routeSalonSlug, router, catalogAcknowledgment, acknowledgmentRequired, baseServiceId, bookingBasket, basketReviewFingerprint, bookingTotals, campaignPromotionPreview, campaignToken, nextVisitQuoteExpectation, canonicalStartTime, checkPublicRecovery, completeManualBooking, currency, dateStr, displayedDeposit?.label, displayedPolicy, guestEmail, guestName, guestPhone, location, manageToken, originalAppointmentId, policyAcknowledged, salonSlug, selectedAddOns, services, smartFitOffer, smsConsent, smsConsentSelection, promotionsConsent, smsBookingDefault, submittedDepositFingerprint, taxConfigurationIdentity, techId, timeStr]);
 
   const handleOpenDirections = useCallback(() => {
     openGoogleMapsDirections(location);

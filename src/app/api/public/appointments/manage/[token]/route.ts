@@ -626,7 +626,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ token
     result = await db.transaction(async (tx) => {
       // Match the booking and owner paths' client -> appointment -> deposit
       // lock order. Two cancellations for one client must observe one another.
-      const clientId = managed.capability.appointment.salonClientId;
+      // An older capability may omit the optional client link entirely.
+      // Treat that as an unlinked visit, never as a different client.
+      const clientId = managed.capability.appointment.salonClientId ?? null;
       if (clientId) {
         await lockTerminalSalonClientWithHandle(tx, { salonId: managed.capability.salonId, clientId, allowArchived: true });
       }
