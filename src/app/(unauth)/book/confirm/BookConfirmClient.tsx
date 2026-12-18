@@ -40,7 +40,7 @@ import { confirmNormalHandoffBooking, normalBookingErrorMessage, NormalBookingRe
 import { normalBookingPrepareSchema } from '@/libs/customerAssistant/normalBookingContracts';
 import { useNormalBookingFlowMarker } from '@/libs/customerAssistant/normalConfirmHandoff.client';
 import { customerBookingRecoveryUrl } from '@/libs/customerAssistant/recoveryUrl';
-import { buildDepositDisclosure, DEPOSIT_CURRENCY, DEPOSIT_FINGERPRINT_NONE } from '@/libs/depositPolicy';
+import { buildDepositDisclosure, DEPOSIT_CURRENCY, DEPOSIT_FINGERPRINT_NONE, isNonRefundableDisclosure } from '@/libs/depositPolicy';
 import { buildGoogleMapsDirectionsUrl, openGoogleMapsDirections } from '@/libs/directions';
 import { formatMoney } from '@/libs/formatMoney';
 import { triggerHaptic } from '@/libs/haptics';
@@ -187,6 +187,7 @@ type BookConfirmClientProps = {
   depositNoticeSuppressed?: boolean;
   /** Server resolved the deposit requirement, excluding unknown estimates. */
   depositNotRequired?: boolean;
+  hasClientPolicy?: boolean;
   /**
    * MONEY-PATH FIELD, not a display prop. Echoed on EVERY booking POST so the
    * downstream booking PR can tell, before its transaction, whether this client
@@ -1082,6 +1083,7 @@ const ConfirmContent = ({
   bookingFinancialEstimate,
   depositNoticeSuppressed,
   depositNotRequired,
+  hasClientPolicy,
   currency,
   policyAcknowledged,
   onPolicyAcknowledgmentChange,
@@ -1128,6 +1130,7 @@ const ConfirmContent = ({
   bookingFinancialEstimate: BookingFinancialEstimate | null;
   depositNoticeSuppressed: boolean;
   depositNotRequired: boolean;
+  hasClientPolicy?: boolean;
   currency: string;
   policyAcknowledged: boolean;
   onPolicyAcknowledgmentChange: (value: boolean) => void;
@@ -1495,6 +1498,9 @@ const ConfirmContent = ({
                         <p data-testid="booking-no-deposit" className="text-sm leading-5">{t('review_no_deposit')}</p>
                       )
                     : null}
+            {hasClientPolicy && !depositDisclosure && (
+              <p data-public-surface="depositDisclosure" className="text-sm leading-5">A deposit may apply under the salon’s cancellation policy. You’ll review the amount before booking.</p>
+            )}
             {quickFacts.cancellationNotice.enabled && quickFacts.cancellationNotice.label?.trim() && <p data-public-surface="bookingFacts" className="text-sm leading-5">{quickFacts.cancellationNotice.label}</p>}
             {bookingFinancialEstimate && (addOns.length > 0 || services.length > 1 || discountAmount > 0 || smartFitOffer || showsTaxLine || showsDepositLine) && (
               <div data-testid="booking-financial-estimate" className="space-y-1 border-t border-[var(--n5-border-muted)] pt-2 text-sm leading-5">
@@ -2094,6 +2100,7 @@ export function BookConfirmClient({
   depositDisclosure = null,
   depositNoticeSuppressed = false,
   depositNotRequired = false,
+  hasClientPolicy = false,
   depositFingerprint = DEPOSIT_FINGERPRINT_NONE,
   salonConfirmsManually = false,
   salonId,
@@ -3017,6 +3024,7 @@ export function BookConfirmClient({
               buildDepositDisclosure({
                 required: true,
                 amountCents: changed.amountCents,
+                nonRefundable: isNonRefundableDisclosure(changed.fingerprint),
                 currency: DEPOSIT_CURRENCY,
               }) ?? {
                 label: changed.label ?? displayedDeposit?.label ?? '',
@@ -3103,7 +3111,9 @@ export function BookConfirmClient({
           || errorCode === 'DEPOSIT_CHECKOUT_UNAVAILABLE'
         ) {
           throw new CustomerSafeBookingError(
-            'We could not reach the payment provider just now. We’re checking your booking before another attempt.',
+            hasClientPolicy && errorCode === 'DEPOSITS_TEMPORARILY_UNAVAILABLE'
+              ? 'Online deposits are unavailable right now. Please contact the salon for help with your booking.'
+              : 'We could not reach the payment provider just now. We’re checking your booking before another attempt.',
           );
         }
 
@@ -3161,7 +3171,7 @@ export function BookConfirmClient({
         if (error.reason === 'deposit_changed' && error.depositUpdate) {
           const { deposit, confirmationMode } = error.depositUpdate;
           setDisplayedDeposit(deposit.required
-            ? buildDepositDisclosure({ required: true, amountCents: deposit.amountCents, currency: DEPOSIT_CURRENCY })
+            ? buildDepositDisclosure({ required: true, amountCents: deposit.amountCents, currency: DEPOSIT_CURRENCY, nonRefundable: isNonRefundableDisclosure(deposit.fingerprint) })
             : null);
           setSubmittedDepositFingerprint(deposit.fingerprint);
           setDisplayedConfirmationMode(confirmationMode);
@@ -3203,7 +3213,7 @@ export function BookConfirmClient({
     } finally {
       setIsBooking(false);
     }
-  }, [addOns, salonName, salonTimeZone, technician, displayedConfirmationMode, isAssistantHandoff, bookingFlowMarker, salonId, recoveringHandoff, publicRecoveryPending, resolvedTotalPriceCents, totalDuration, locale, routeSalonSlug, router, catalogAcknowledgment, acknowledgmentRequired, baseServiceId, bookingBasket, basketReviewFingerprint, bookingTotals, campaignPromotionPreview, campaignToken, nextVisitQuoteExpectation, canonicalStartTime, checkPublicRecovery, completeManualBooking, currency, dateStr, displayedDeposit?.label, displayedPolicy, guestEmail, guestName, guestPhone, location, manageToken, originalAppointmentId, policyAcknowledged, salonSlug, selectedAddOns, services, smartFitOffer, smsConsent, smsConsentSelection, promotionsConsent, smsBookingDefault, submittedDepositFingerprint, taxConfigurationIdentity, techId, timeStr]);
+  }, [addOns, hasClientPolicy, salonName, salonTimeZone, technician, displayedConfirmationMode, isAssistantHandoff, bookingFlowMarker, salonId, recoveringHandoff, publicRecoveryPending, resolvedTotalPriceCents, totalDuration, locale, routeSalonSlug, router, catalogAcknowledgment, acknowledgmentRequired, baseServiceId, bookingBasket, basketReviewFingerprint, bookingTotals, campaignPromotionPreview, campaignToken, nextVisitQuoteExpectation, canonicalStartTime, checkPublicRecovery, completeManualBooking, currency, dateStr, displayedDeposit?.label, displayedPolicy, guestEmail, guestName, guestPhone, location, manageToken, originalAppointmentId, policyAcknowledged, salonSlug, selectedAddOns, services, smartFitOffer, smsConsent, smsConsentSelection, promotionsConsent, smsBookingDefault, submittedDepositFingerprint, taxConfigurationIdentity, techId, timeStr]);
 
   const handleOpenDirections = useCallback(() => {
     openGoogleMapsDirections(location);
@@ -3596,6 +3606,7 @@ export function BookConfirmClient({
         depositDisclosure={displayedDeposit ?? null}
         bookingFinancialEstimate={bookingFinancialEstimate}
         depositNoticeSuppressed={depositNoticeSuppressed}
+        hasClientPolicy={hasClientPolicy}
         depositNotRequired={depositNotRequired && !displayedDeposit}
         currency={currency}
         policyAcknowledged={policyAcknowledged}

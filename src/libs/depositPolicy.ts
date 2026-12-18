@@ -154,7 +154,7 @@ export type DepositPolicyInactiveReason
 
 export type ResolvedDepositPolicy
   = | { active: false; reason: DepositPolicyInactiveReason; amountCents: number | null }
-  | { active: true; amountCents: number; currency: typeof DEPOSIT_CURRENCY };
+  | { active: true; amountCents: number; currency: typeof DEPOSIT_CURRENCY; nonRefundable?: boolean };
 
 export type DepositCharge
   = | {
@@ -166,7 +166,7 @@ export type DepositCharge
       | 'reschedule'
       | 'undetermined';
   }
-  | { required: true; amountCents: number; currency: typeof DEPOSIT_CURRENCY };
+  | { required: true; amountCents: number; currency: typeof DEPOSIT_CURRENCY; nonRefundable?: boolean };
 
 export type DepositDisclosure = { label: string; amountCents: number };
 
@@ -188,6 +188,8 @@ export type ResolveDepositPolicyArgs = {
   collectionLive?: boolean;
   /** Server-derived additional requirement; never accepted from a booking payload. */
   networkRiskRequired?: boolean;
+  /** Internal only. Resolved from authenticated salon policy and client history. */
+  cancellationDepositCents?: number | null;
   /**
    * Exists ONLY so the admin settings GET can ask "what would still be wrong if
    * both launch gates were on?". No other caller passes it.
@@ -259,7 +261,10 @@ export function resolveDepositPolicy(
   } = args;
   const entitled = args.entitled ?? resolveDepositEntitlement(features);
   const stored = readStoredDepositSettings(settings);
-  const amountCents = typeof stored.amountCents === 'number' ? stored.amountCents : null;
+  // This targeted rule is its own owner election. It never enables ordinary
+  // deposits, nor does it depend on enabling them for every other client.
+  const nonRefundable = args.cancellationDepositCents != null;
+  const amountCents = args.cancellationDepositCents ?? stored.amountCents ?? null;
 
   const inactive = (reason: DepositPolicyInactiveReason): ResolvedDepositPolicy => ({
     active: false,
@@ -285,15 +290,16 @@ export function resolveDepositPolicy(
   // every booking total.
   if (
     amountCents === null
+    || !Number.isSafeInteger(amountCents)
     || amountCents < MIN_DEPOSIT_CENTS
     || amountCents > MAX_DEPOSIT_CENTS_ABSURDITY
   ) {
     return inactive('not_configured');
   }
-  if (stored.enabled !== true && args.networkRiskRequired !== true) {
+  if (!nonRefundable && stored.enabled !== true && args.networkRiskRequired !== true) {
     return inactive('disabled');
   }
-  if (!stored.activationConfirmed && !hasLegacyDepositEntitlement(features)) {
+  if (!nonRefundable && !stored.activationConfirmed && !hasLegacyDepositEntitlement(features)) {
     return inactive('owner_confirmation_required');
   }
 
@@ -325,7 +331,12 @@ export function resolveDepositPolicy(
     return inactive('readiness_never_synced');
   }
 
-  return { active: true, amountCents, currency: DEPOSIT_CURRENCY };
+  return {
+    active: true,
+    amountCents,
+    currency: DEPOSIT_CURRENCY,
+    ...(nonRefundable ? { nonRefundable: true } : {}),
+  };
 }
 
 // =============================================================================
@@ -381,7 +392,7 @@ export function resolveDepositChargeForTotal(
     return { required: false, reason: 'below_minimum_charge' };
   }
 
-  return { required: true, amountCents, currency: DEPOSIT_CURRENCY };
+  return { required: true, amountCents, currency: DEPOSIT_CURRENCY, ...(policy.nonRefundable ? { nonRefundable: true } : {}) };
 }
 
 // =============================================================================
@@ -402,7 +413,7 @@ export function buildDepositDisclosure(
     return null;
   }
   return {
-    label: `${formatMoney(charge.amountCents, DEPOSIT_ISO_CURRENCY, options?.locale)} deposit required to book — applied to your service total.`,
+    label: `${formatMoney(charge.amountCents, DEPOSIT_ISO_CURRENCY, options?.locale)} deposit required to book — applied to your service total.${charge.nonRefundable ? ' This deposit is non-refundable.' : ''}`,
     amountCents: charge.amountCents,
   };
 }
@@ -412,7 +423,7 @@ export function buildDepositDisclosureFingerprint(charge: DepositCharge): string
   if (!charge.required) {
     return DEPOSIT_FINGERPRINT_NONE;
   }
-  return `${FINGERPRINT_VERSION}:${charge.currency}:${charge.amountCents}`;
+  return `${FINGERPRINT_VERSION}:${charge.currency}:${charge.amountCents}${charge.nonRefundable ? ':nr' : ''}`;
 }
 
 /**
@@ -438,18 +449,22 @@ export function parseDepositDisclosureFingerprint(
   }
 
   const parts = token.split(':');
-  if (parts.length !== 3) {
+  if (parts.length !== 3 && parts.length !== 4) {
     return null;
   }
   const [version, currency, cents] = parts;
   if (version !== FINGERPRINT_VERSION || currency !== DEPOSIT_CURRENCY) {
     return null;
   }
-  if (typeof cents !== 'string' || !/^\d+$/.test(cents)) {
+  if (typeof cents !== 'string' || !/^\d+$/.test(cents) || (parts.length === 4 && parts[3] !== 'nr')) {
     return null;
   }
   const parsed = Number.parseInt(cents, 10);
   return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+export function isNonRefundableDisclosure(fingerprint: string | undefined): boolean {
+  return Boolean(fingerprint?.endsWith(':nr') && parseDepositDisclosureFingerprint(fingerprint) !== null);
 }
 
 /**

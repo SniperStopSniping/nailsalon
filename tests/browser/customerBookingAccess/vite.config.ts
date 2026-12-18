@@ -16,6 +16,7 @@ export default defineConfig({
   resolve: { alias: {
     '@/libs/tenant': fixture,
     '@/libs/appointmentAccess': fixture,
+    '@/libs/cancellationPolicy.server': fixture,
     '@/libs/DB': fixture,
     '@/libs/queries': fixture,
     '@/libs/retentionSettings.server': fixture,

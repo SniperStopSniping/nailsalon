@@ -66,6 +66,8 @@ type BaseForfeitureArgs = {
   appointmentLockHeld: true;
   /** Present only for an explicit owner decision on a cancelled appointment. */
   ownerAction?: DepositForfeitureOwnerAction;
+  /** Only the hold whose terms were frozen at checkout can be retained. */
+  cancellationPolicyDepositId?: string;
 };
 
 export type DepositForfeitureOwnerAction = {
@@ -227,6 +229,14 @@ export async function forfeitAppointmentDepositInTx(
     });
   }
 
+  if (args.cancellationPolicyDepositId && retained.id !== args.cancellationPolicyDepositId) {
+    return blocked({
+      code: 'DEPOSIT_RECONCILIATION_REQUIRED',
+      depositIds: [retained.id],
+      detail: 'The collected deposit does not match the agreed cancellation terms.',
+    });
+  }
+
   // Preserve the repository-wide appointment -> deposit lock order, then
   // acquire the mutable financial configuration without waiting in the
   // inverse order used by settings/booking. A savepoint is required because a
@@ -323,10 +333,12 @@ export async function forfeitAppointmentDepositInTx(
     newValue: {
       depositId: retained.id,
       appointmentId: args.appointmentId,
-      trigger: args.ownerAction ? 'owner_cancelled' : 'no_show',
+      trigger: args.ownerAction ? 'owner_cancelled' : args.cancellationPolicyDepositId ? 'client_cancellation' : 'no_show',
       origin: 'd6_1_forfeiture',
     },
-    reason: args.ownerAction?.reason.trim() ?? 'Collected deposit retained after no-show.',
+    reason: args.ownerAction?.reason.trim() ?? (args.cancellationPolicyDepositId
+      ? 'Non-refundable deposit retained after client cancellation.'
+      : 'Collected deposit retained after no-show.'),
   }));
 
   return {

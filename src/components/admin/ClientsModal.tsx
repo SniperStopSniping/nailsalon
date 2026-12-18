@@ -27,6 +27,7 @@ import {
 import { AdminDetailCard } from '@/components/admin/AdminDetailCard';
 import { AdminSearchField } from '@/components/admin/AdminSearchField';
 import { type BookingRisk, BookingRiskCard } from '@/components/admin/BookingRiskCard';
+import { ClientCancellationControls } from '@/components/admin/ClientCancellationControls';
 import { ClientCommunicationActions } from '@/components/admin/ClientCommunicationActions';
 import { ClientInsightsPanel } from '@/components/admin/ClientHubPanel';
 import {
@@ -1354,7 +1355,6 @@ function ClientDetail({
   const [flagsSaving, setFlagsSaving] = useState(false);
   const [flagsSaveError, setFlagsSaveError] = useState<string | null>(null);
   const [blockConfirmationOpen, setBlockConfirmationOpen] = useState(false);
-
   const canManageFlags = moduleAvailability.clientFlags || moduleAvailability.clientBlocking;
   const statsSource = profile ?? clientSummary;
   // The API's past history can include unresolved historical appointments.
@@ -2624,6 +2624,7 @@ function ClientDetail({
             </button>
             {controlsOpen && (
               <>
+                <ClientCancellationControls salonSlug={salonSlug} clientId={profile.id} />
                 {canManageFlags && (
                   <AdminDetailCard className="mb-4">
                     <div className="mb-3 flex items-center gap-2 text-[12px] font-medium uppercase text-[var(--owner-muted,#706267)]">
@@ -2654,16 +2655,6 @@ function ClientDetail({
                           )
                         : (
                             <>
-                              <div className="mb-3 rounded-xl bg-[#F8FAFC] px-3 py-2 text-[13px] text-[#6B7280]">
-                                No-shows:
-                                {' '}
-                                <span className="font-semibold text-[var(--owner-ink,#30262a)]">{flagsState?.noShowCount ?? statsSource.noShowCount}</span>
-                                {' '}
-                                · Late cancels:
-                                {' '}
-                                <span className="font-semibold text-[var(--owner-ink,#30262a)]">{flagsState?.lateCancelCount ?? 0}</span>
-                              </div>
-
                               {moduleAvailability.clientFlags && (
                                 <div className="mb-4 rounded-[14px] border border-neutral-100 bg-neutral-50 p-3">
                                   <label className="flex items-center justify-between gap-3">

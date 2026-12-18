@@ -17,6 +17,7 @@ const {
   getLocationById,
   getPrimaryLocation,
   selectResults,
+  getCancellationView,
 } = vi.hoisted(() => {
   const selectResults: unknown[][] = [];
   return {
@@ -27,6 +28,14 @@ const {
     getLocationById: vi.fn(),
     getPrimaryLocation: vi.fn(),
     selectResults,
+    getCancellationView: vi.fn(async () => ({
+      policy: { enabled: true, threshold: 2, amountCents: 2500 },
+      sameDay: false,
+      sameDayCount: 0,
+      depositRequired: false,
+      clientCancelled: false,
+      nonRefundableDeposit: false,
+    })),
   };
 });
 
@@ -49,6 +58,8 @@ vi.mock('@/libs/appointmentAccess', () => ({
 vi.mock('@/libs/bookingEmailFinancialSummary.server', () => ({
   loadBookingEmailFinancialSummary,
 }));
+
+vi.mock('@/libs/cancellationPolicy.server', () => ({ getCancellationView }));
 
 vi.mock('@/libs/queries', () => ({
   getLocationById,
@@ -198,6 +209,26 @@ describe('appointment management page', () => {
       .toHaveAttribute('href', `/en/isla-nail-studio1/manage/${TOKEN}/reschedule`);
     expect(screen.getByRole('link', { name: /Apple Calendar/i }))
       .toHaveAttribute('href', `/en/isla-nail-studio1/manage/${TOKEN}/calendar.ics`);
+  });
+
+  it('reopens a client cancellation receipt without calendar links or stale actions', async () => {
+    verifyAppointmentAccessToken.mockResolvedValue(capability({ appointment: { status: 'cancelled' } }));
+    selectResults.push([{ name: 'Russian Manicure' }], [], [{ name: 'Daniela' }]);
+    getCancellationView.mockResolvedValueOnce({
+      policy: { enabled: true, threshold: 3, amountCents: 4000 },
+      sameDay: true,
+      sameDayCount: 1,
+      depositRequired: false,
+      clientCancelled: true,
+      nonRefundableDeposit: false,
+    });
+
+    await renderPage({ locale: 'en', slug: 'isla-nail-studio1', token: TOKEN });
+
+    expect(screen.getByText('Thank you, Daniel.')).toBeInTheDocument();
+    expect(screen.getByText(/first same-day cancellation/)).toHaveTextContent('$40 non-refundable deposit');
+    expect(screen.getByRole('link', { name: /Book another appointment/ })).toHaveAttribute('href', '/en/isla-nail-studio1/book/service');
+    expect(screen.queryByRole('link', { name: /Calendar|Choose a new time/ })).not.toBeInTheDocument();
   });
 
   it('shows the canonical deposit credit and remaining balance', async () => {

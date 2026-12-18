@@ -1384,6 +1384,7 @@ export const salonClientSchema = pgTable(
 
     // Admin-only client flags (Step 16A - problem client management)
     adminFlags: jsonb('admin_flags').$type<{
+      cancellationDepositRequired?: boolean;
       isProblemClient?: boolean;
       flagReason?: string;
       flaggedAt?: string;

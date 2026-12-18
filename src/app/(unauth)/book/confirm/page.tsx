@@ -9,6 +9,7 @@ import { resolveBookingPageConfig } from '@/libs/bookingPageConfig';
 import { resolveBookingPageContent } from '@/libs/bookingPageContent';
 import { buildBookingUrl, parseBookingBasketParam, parseSelectedAddOnsParam, repairBookingUrl, shouldRepairBookingUrl } from '@/libs/bookingParams';
 import { BOOKING_SMS_WORDING_VERSION } from '@/libs/bookingSmsConsent';
+import { resolveCancellationPolicy } from '@/libs/cancellationPolicy';
 import { getClientSession } from '@/libs/clientAuth';
 import { isCustomerPaymentPreparationEnabled } from '@/libs/customerPayments/preparationGate';
 import { isBookingPaymentAvailable } from '@/libs/customerPayments/server/bookingPaymentAvailability';
@@ -467,7 +468,10 @@ export default async function BookConfirmPage(
     locale: params?.locale === 'fr' ? 'fr-CA' : 'en-CA',
   });
   const depositFingerprint = buildDepositDisclosureFingerprint(depositCharge);
-  const depositNoticeSuppressed = isDepositGovernedBySystem(depositPolicy);
+  // No customer lookup on the public page. The private quote will supply
+  // the final amount and require a second review if the terms change.
+  const hasClientPolicy = !originalAppointmentId && resolveCancellationPolicy(context.salon.settings, salon.id).enabled;
+  const depositNoticeSuppressed = hasClientPolicy || isDepositGovernedBySystem(depositPolicy);
 
   // This is a salon-level presentation default. It deliberately contains no
   // client/phone lookup: a public booking page must not reveal whether a
@@ -558,7 +562,8 @@ export default async function BookConfirmPage(
             salon.phone ?? null,
             activeBookingPageContentSide.locationDisplayMode,
           )}
-          depositNotRequired={canDiscloseNoDepositRequired(depositPolicy, depositCharge)}
+          hasClientPolicy={hasClientPolicy}
+          depositNotRequired={!hasClientPolicy && canDiscloseNoDepositRequired(depositPolicy, depositCharge)}
           depositDisclosure={depositDisclosure}
           depositNoticeSuppressed={depositNoticeSuppressed}
           depositFingerprint={depositFingerprint}

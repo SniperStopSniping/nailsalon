@@ -68,23 +68,63 @@ test('management actions preserve confirmation, errors and cancellation', async 
   await expect(page.getByRole('link', { name: 'Choose a new time' })).toHaveAttribute('href', /\/manage\/synthetic-private-token\/reschedule$/);
 
   await page.route('**/api/public/appointments/manage/*', route => route.fulfill({ status: 503, json: {} }));
-  page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: 'Cancel appointment' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Keep my appointment' }).click();
 
   await expect(page.getByRole('alert')).toHaveCount(0);
 
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Cancel appointment' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes, cancel appointment' }).click();
 
   await expect(page.getByRole('alert')).toContainText('We couldn’t confirm the cancellation');
 
   await page.unroute('**/api/public/appointments/manage/*');
   await page.route('**/api/public/appointments/manage/*', route => route.fulfill({ status: 200, json: {} }));
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Cancel appointment' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes, cancel appointment' }).click();
 
-  await expect(page.getByRole('status')).toHaveText('This appointment is cancelled.');
+  await expect(page.getByRole('status')).toContainText('Your appointment has been cancelled.');
+  await expect(page.getByRole('heading', { name: 'Thank you, Alexandria.' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Book another appointment' })).toHaveAttribute('href', '/en/fixture/book/service');
+  await expect(page.getByRole('link', { name: /Calendar|Choose a new time/ })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('shows the upcoming deposit before a second same-day cancellation and on the receipt', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?screen=manage&today=1');
+  let cancellations = 0;
+  await page.route('**/api/public/appointments/manage/*', async (route) => {
+    cancellations += 1;
+    await route.fulfill({ json: {
+      data: {
+        status: 'cancelled',
+        cancellation: {
+          policy: { enabled: true, threshold: 2, amountCents: 2500 },
+          clientCancelled: true,
+          sameDay: true,
+          sameDayCount: 2,
+          depositRequired: true,
+          nonRefundableDeposit: false,
+        },
+      },
+    } });
+  });
+  await page.getByRole('button', { name: 'Cancel appointment' }).click();
+  const panel = page.getByRole('dialog');
+
+  await expect(panel).toContainText('Cancelling today will bring you to 2 same-day cancellations.');
+  await expect(panel).toContainText('$25 non-refundable deposit');
+  await expect(panel).toContainText('After one no-show');
+  expect(cancellations).toBe(0);
+
+  await panel.getByRole('button', { name: 'Yes, cancel appointment' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Deposit required for future bookings' })).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Daniela appreciates you letting us know, even at short notice.');
+  await expect(page.getByRole('link', { name: /Calendar|Choose a new time/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Book another appointment' })).toBeVisible();
+  expect(cancellations).toBe(1);
 });
 
 test('invalid and financial error states remain recoverable', async ({ page }) => {

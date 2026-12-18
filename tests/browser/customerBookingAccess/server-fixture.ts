@@ -69,3 +69,12 @@ export const Newsreader = () => ({ variable: '' });
 // These booking-access scenarios exercise the default-off payment state.
 export const isCustomerPaymentPreparationEnabled = () => false;
 export const isPaymentWorkspaceEnabled = () => false;
+
+export const getCancellationView = async () => ({
+  policy: { enabled: true, threshold: 2, amountCents: 2500 },
+  clientCancelled: status === 'cancelled',
+  sameDay: query.has('today'),
+  sameDayCount: query.has('today') ? 1 : 0,
+  depositRequired: false,
+  nonRefundableDeposit: false,
+});

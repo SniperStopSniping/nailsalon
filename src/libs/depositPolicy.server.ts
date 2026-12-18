@@ -81,6 +81,7 @@ export async function getDepositPolicyForSalon(args: {
   salon?: SalonLike;
   collectionLive?: boolean;
   networkRiskRequired?: boolean;
+  cancellationDepositCents?: number | null;
   entitled?: boolean;
 }): Promise<DepositPolicyForSalon> {
   try {
@@ -96,6 +97,7 @@ export async function getDepositPolicyForSalon(args: {
       expectedLivemode: EXPECTED_LIVEMODE,
       collectionLive: args.collectionLive,
       networkRiskRequired: args.networkRiskRequired,
+      cancellationDepositCents: args.cancellationDepositCents,
       entitled: args.entitled,
     };
 

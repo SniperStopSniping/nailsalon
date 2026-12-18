@@ -10,6 +10,7 @@ import { describeAppointmentAccessFailure, verifyAppointmentAccessToken } from '
 import { resolveBookingConfigFromSettings } from '@/libs/bookingConfig';
 import { loadBookingEmailFinancialSummary } from '@/libs/bookingEmailFinancialSummary.server';
 import { resolveBookingPageContent } from '@/libs/bookingPageContent';
+import { getCancellationView } from '@/libs/cancellationPolicy.server';
 import { isCustomerPaymentPreparationEnabled } from '@/libs/customerPayments/preparationGate';
 import { isPaymentWorkspaceEnabled } from '@/libs/customerPayments/workspacePolicy';
 import { db } from '@/libs/DB';
@@ -109,6 +110,19 @@ export async function ManageAppointmentView({
   const isActive = ['pending', 'confirmed'].includes(appointment.status);
   const isTerminal = ['cancelled', 'no_show'].includes(appointment.status);
   const isAwaitingDeposit = appointment.status === 'awaiting_payment';
+  const cancellationViewPromise = getCancellationView({
+    salonId: appointment.salonId,
+    settings: capability.salonSettings,
+    appointment: {
+      id: appointment.id,
+      salonClientId: appointment.salonClientId,
+      startTime: appointment.startTime,
+      status: appointment.status,
+      cancelReason: appointment.cancelReason,
+      canvasStateUpdatedAt: appointment.canvasStateUpdatedAt,
+    },
+    timeZone: timezone,
+  });
 
   const financialSummaryEligible = [
     'awaiting_payment',
@@ -128,7 +142,7 @@ export async function ManageAppointmentView({
   const liveContent = resolveBookingPageContent(capability.salonSettings).live;
   const confirmedDisplayMode = resolveConfirmedBookingLocationDisplayMode(liveContent.locationDisplayMode, appointment.status);
   const sharedProfile = resolveSharedSalonProfile(capability.salonSettings);
-  const [services, addOns, technician, financialSummary, depositForResumeRows, visitLocationRow, retentionSettings] = await Promise.all([
+  const [services, addOns, technician, financialSummary, depositForResumeRows, visitLocationRow, retentionSettings, cancellationView] = await Promise.all([
     db.select({ name: appointmentServicesSchema.nameSnapshot })
       .from(appointmentServicesSchema)
       .where(eq(appointmentServicesSchema.appointmentId, appointment.id)),
@@ -178,6 +192,7 @@ export async function ManageAppointmentView({
     isExactAddressPublic(confirmedDisplayMode)
       ? getRetentionSettingsForSalon(appointment.salonId).catch(() => null)
       : Promise.resolve(null),
+    cancellationViewPromise,
   ]);
 
   const visitLocation = visitLocationRow
@@ -264,276 +279,149 @@ export async function ManageAppointmentView({
     ...(visitDestination ? { location: visitDestination } : {}),
   });
 
-  return (
-    <CustomerBookingShell eyebrow="Appointment management">
-      <div className={styles.card}>
-        <div className={styles.salonRow}>
-          <p className={styles.salonName}>{capability.salonName}</p>
-          <span
-            data-testid="appointment-status"
-            className={styles.badge}
-            data-tone={isTerminal ? 'neutral' : isAwaitingDeposit || appointment.status === 'pending' ? 'pending' : 'confirmed'}
-          >
-            {statusLabel}
-          </span>
-        </div>
-        <h1 className={styles.title}>
-          {appointment.clientName ? `${appointment.clientName}'s appointment` : 'Your appointment'}
-        </h1>
-
-        {isAwaitingDeposit
+  const paymentSummary = (
+    <div className={styles.summary}>
+      {discountAmountCents > 0 && (
+        <>
+          <div className="flex justify-between text-stone-600">
+            <span>Subtotal</span>
+            <span>{displayMoney(subtotalCents)}</span>
+          </div>
+          <div className="mt-1 flex justify-between text-emerald-700">
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="size-4" />
+              {appointment.discountLabel || 'Discount'}
+            </span>
+            <span>
+              −
+              {displayMoney(discountAmountCents)}
+            </span>
+          </div>
+        </>
+      )}
+      <div className={styles.summaryTotal}>
+        <span>
+          {['cancelled', 'no_show'].includes(appointment.status)
+            ? 'Booked services'
+            : appointment.status === 'completed' ? 'Final total' : 'Estimated total'}
+        </span>
+        <span>
+          {!financialDetailsUnavailable && financialSummary
+            ? displayMoney(
+              isTerminal
+                ? financialSummary.serviceInvoiceTotalCents
+                : financialSummary.totalDueCents,
+            )
+            : financialSummaryEligible
+              ? 'Unavailable'
+              : displayMoney(appointment.totalPrice)}
+        </span>
+      </div>
+      {financialDetailsUnavailable
+        ? (
+            <div className={`mt-3 ${styles.notice}`}>
+              Financial details are under review. Contact the salon for confirmed amounts.
+            </div>
+          )
+        : financialSummary?.depositPresentationState === 'blocked'
           ? (
-              <div className={`${styles.section} ${styles.notice}`}>
-                <p className="font-semibold">Awaiting deposit</p>
-                <p className="mt-1">
-                  This booking is held while we wait for the deposit. It is not confirmed yet, and it
-                  cannot be changed or cancelled from here until the payment is settled.
-                </p>
-                {depositCheckout
-                  ? (
-                      <a
-                        className={`mt-3 ${styles.button}`}
-                        href={depositCheckout.checkoutUrl}
-                      >
-                        Resume payment
-                      </a>
-                    )
-                  : null}
+              <div className={`mt-3 ${styles.notice}`}>
+                Deposit and remaining balance are under review. Contact the salon before sending payment.
               </div>
             )
-          : null}
-
-        <div className={styles.details}>
-          <div className={styles.detail}>
-            <CalendarDays aria-hidden="true" />
-            <div>
-              <p className={styles.detailLabel}>When</p>
-              <p className={styles.detailValue}>{formatDateInTimeZone(appointment.startTime.toISOString(), { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }, timezone)}</p>
-            </div>
-          </div>
-          <div className={styles.detail}>
-            <Clock aria-hidden="true" />
-            <div>
-              <p className={styles.detailLabel}>
-                Salon time
-              </p>
-              <p className={styles.detailValue}>
-                {formatTimeInTimeZone(appointment.startTime.toISOString(), {}, timezone)}
-                {' – '}
-                {formatTimeInTimeZone(appointment.endTime.toISOString(), {}, timezone)}
-                {' · '}
-                {appointment.totalDurationMinutes}
-                {' minutes'}
-              </p>
-            </div>
-          </div>
-          <div className={styles.detail}>
-            <Scissors aria-hidden="true" />
-            <div>
-              <p className={styles.detailLabel}>Your service</p>
-              <p className={styles.detailValue}>{serviceName}</p>
-              {addOns.length > 0 && (
-                <ul className="mt-1 space-y-0.5 text-stone-600">
-                  {addOns.map(addOn => (
-                    <li key={`${addOn.name}-${addOn.lineTotalCents}`}>
-                      {`+ ${addOn.name}${addOn.quantity > 1 ? ` ×${addOn.quantity}` : ''} · ${displayMoney(addOn.lineTotalCents)}`}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-          <div className={styles.detail}>
-            <User aria-hidden="true" />
-            <div>
-              <p className={styles.detailLabel}>With</p>
-              <p className={styles.detailValue}>{technicianName}</p>
-            </div>
-          </div>
-          {visitDestination && (
-            <div className={`${styles.detail} ${styles.location}`} data-testid="manage-visit-location">
-              <MapPin aria-hidden="true" />
-              <div className="min-w-0">
-                <p className={styles.detailLabel}>Where to find us</p>
-                {visitLocationName && <p className="font-medium text-stone-900">{visitLocationName}</p>}
-                <p className="break-words">{visitDestination}</p>
-                {addressNotice && (
-                  <p className="mt-1 text-stone-600" data-testid="manage-address-notice">{addressNotice}</p>
-                )}
-                {visitInstructions.map(line => (
-                  <p className="mt-1 text-stone-600" key={line}>{line}</p>
-                ))}
-                {visitDirectionsUrl && (
-                  <a
-                    className={styles.textLink}
-                    href={visitDirectionsUrl}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    Get directions
-                    <ExternalLink className="size-4" aria-hidden="true" />
-                  </a>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className={styles.summary}>
-          {discountAmountCents > 0 && (
-            <>
-              <div className="flex justify-between text-stone-600">
-                <span>Subtotal</span>
-                <span>{displayMoney(subtotalCents)}</span>
-              </div>
-              <div className="mt-1 flex justify-between text-emerald-700">
-                <span className="inline-flex items-center gap-1.5">
-                  <Sparkles className="size-4" />
-                  {appointment.discountLabel || 'Discount'}
-                </span>
-                <span>
-                  −
-                  {displayMoney(discountAmountCents)}
-                </span>
-              </div>
-            </>
-          )}
-          <div className={styles.summaryTotal}>
-            <span>
-              {['cancelled', 'no_show'].includes(appointment.status)
-                ? 'Booked services'
-                : appointment.status === 'completed' ? 'Final total' : 'Estimated total'}
-            </span>
-            <span>
-              {!financialDetailsUnavailable && financialSummary
-                ? displayMoney(
-                  isTerminal
-                    ? financialSummary.serviceInvoiceTotalCents
-                    : financialSummary.totalDueCents,
-                )
-                : financialSummaryEligible
-                  ? 'Unavailable'
-                  : displayMoney(appointment.totalPrice)}
-            </span>
-          </div>
-          {financialDetailsUnavailable
+          : financialSummary
             ? (
-                <div className={`mt-3 ${styles.notice}`}>
-                  Financial details are under review. Contact the salon for confirmed amounts.
+                <div className={styles.summaryBreakdown}>
+                  {financialSummary.collectedDepositCents > 0 && (
+                    <div className="flex justify-between gap-3">
+                      <span>{isTerminal ? 'Deposit collected' : 'Deposit paid'}</span>
+                      <span data-testid="manage-deposit-paid">
+                        {displayMoney(financialSummary.collectedDepositCents)}
+                      </span>
+                    </div>
+                  )}
+                  {financialSummary.refundedDepositCents > 0 && (
+                    <div className="flex justify-between gap-3">
+                      <span>Deposit refunded</span>
+                      <span data-testid="manage-deposit-refunded">
+                        {displayMoney(financialSummary.refundedDepositCents)}
+                      </span>
+                    </div>
+                  )}
+                  {financialSummary.depositCreditAppliedCents > 0 && (
+                    <div className="flex justify-between gap-3">
+                      <span>Deposit payment credit</span>
+                      <span data-testid="manage-deposit-credit">
+                        −
+                        {displayMoney(financialSummary.depositCreditAppliedCents)}
+                      </span>
+                    </div>
+                  )}
+                  {isAwaitingDeposit && (
+                    <>
+                      <div className="flex justify-between gap-3">
+                        <span>Deposit payment credit</span>
+                        <span data-testid="manage-deposit-credit">
+                          {displayMoney(0)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-3 font-medium">
+                        <span>Deposit due now</span>
+                        <span data-testid="manage-deposit-due">
+                          {displayMoney(depositDueCents!)}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                  {financialSummary.appointmentPaymentsCents > 0 && (
+                    <div className="flex justify-between gap-3">
+                      <span>Other payments</span>
+                      <span>{displayMoney(financialSummary.appointmentPaymentsCents)}</span>
+                    </div>
+                  )}
+                  {financialSummary.depositPresentationState === 'refund_candidate' && (
+                    <div className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+                      Refund due for owner review. The deposit is not appointment credit.
+                    </div>
+                  )}
+                  {financialSummary.depositPresentationState === 'refund_in_flight' && (
+                    <div className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900">
+                      Deposit refund in progress.
+                    </div>
+                  )}
+                  {financialSummary.depositPresentationState === 'forfeited' && (
+                    <div className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+                      {appointment.status === 'no_show' ? 'Deposit retained after no-show.' : 'Deposit retained after cancellation.'}
+                    </div>
+                  )}
+                  {financialSummary.depositPresentationState === 'refund_review' && (
+                    <div className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+                      Deposit handling is under review. Contact the salon for details.
+                    </div>
+                  )}
+                  {!isTerminal && (
+                    <>
+                      <div className="flex justify-between gap-3 font-medium">
+                        <span>Already paid</span>
+                        <span data-testid="manage-already-paid">
+                          {displayMoney(financialSummary.amountAlreadyPaidCents)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-3 font-semibold text-stone-900">
+                        <span>Remaining balance</span>
+                        <span data-testid="manage-balance">
+                          {displayMoney(financialSummary.balanceCents)}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
               )
-            : financialSummary?.depositPresentationState === 'blocked'
-              ? (
-                  <div className={`mt-3 ${styles.notice}`}>
-                    Deposit and remaining balance are under review. Contact the salon before sending payment.
-                  </div>
-                )
-              : financialSummary
-                ? (
-                    <div className={styles.summaryBreakdown}>
-                      {financialSummary.collectedDepositCents > 0 && (
-                        <div className="flex justify-between gap-3">
-                          <span>{isTerminal ? 'Deposit collected' : 'Deposit paid'}</span>
-                          <span data-testid="manage-deposit-paid">
-                            {displayMoney(financialSummary.collectedDepositCents)}
-                          </span>
-                        </div>
-                      )}
-                      {financialSummary.refundedDepositCents > 0 && (
-                        <div className="flex justify-between gap-3">
-                          <span>Deposit refunded</span>
-                          <span data-testid="manage-deposit-refunded">
-                            {displayMoney(financialSummary.refundedDepositCents)}
-                          </span>
-                        </div>
-                      )}
-                      {financialSummary.depositCreditAppliedCents > 0 && (
-                        <div className="flex justify-between gap-3">
-                          <span>Deposit payment credit</span>
-                          <span data-testid="manage-deposit-credit">
-                            −
-                            {displayMoney(financialSummary.depositCreditAppliedCents)}
-                          </span>
-                        </div>
-                      )}
-                      {isAwaitingDeposit && (
-                        <>
-                          <div className="flex justify-between gap-3">
-                            <span>Deposit payment credit</span>
-                            <span data-testid="manage-deposit-credit">
-                              {displayMoney(0)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-3 font-medium">
-                            <span>Deposit due now</span>
-                            <span data-testid="manage-deposit-due">
-                              {displayMoney(depositDueCents!)}
-                            </span>
-                          </div>
-                        </>
-                      )}
-                      {financialSummary.appointmentPaymentsCents > 0 && (
-                        <div className="flex justify-between gap-3">
-                          <span>Other payments</span>
-                          <span>{displayMoney(financialSummary.appointmentPaymentsCents)}</span>
-                        </div>
-                      )}
-                      {financialSummary.depositPresentationState === 'refund_candidate' && (
-                        <div className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
-                          Refund due for owner review. The deposit is not appointment credit.
-                        </div>
-                      )}
-                      {financialSummary.depositPresentationState === 'refund_in_flight' && (
-                        <div className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900">
-                          Deposit refund in progress.
-                        </div>
-                      )}
-                      {financialSummary.depositPresentationState === 'forfeited' && (
-                        <div className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
-                          Deposit retained after no-show.
-                        </div>
-                      )}
-                      {financialSummary.depositPresentationState === 'refund_review' && (
-                        <div className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
-                          Deposit handling is under review. Contact the salon for details.
-                        </div>
-                      )}
-                      {!isTerminal && (
-                        <>
-                          <div className="flex justify-between gap-3 font-medium">
-                            <span>Already paid</span>
-                            <span data-testid="manage-already-paid">
-                              {displayMoney(financialSummary.amountAlreadyPaidCents)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-3 font-semibold text-stone-900">
-                            <span>Remaining balance</span>
-                            <span data-testid="manage-balance">
-                              {displayMoney(financialSummary.balanceCents)}
-                            </span>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )
-                : null}
-        </div>
-
-        {isPaymentWorkspaceEnabled() && ['confirmed', 'in_progress', 'completed'].includes(appointment.status ?? '')
-        && <CustomerAppointmentPayment token={token} />}
-
-        {!isPaymentWorkspaceEnabled() && isCustomerPaymentPreparationEnabled()
-        && appointment.status === 'confirmed'
-        && new Date(appointment.startTime).getTime() > Date.now()
-        && !appointment.depositHoldExpiresAt
-        && !appointment.startedAt && !appointment.completedAt && !appointment.finalTaxSnapshot
-        && !financialDetailsUnavailable
-        && financialSummary?.depositPresentationState === 'none'
-        && financialSummary.collectedDepositCents === 0
-        && financialSummary.refundedDepositCents === 0
-        && financialSummary.appointmentPaymentsCents === 0
-        && <CustomerPaymentQuotePreview key={token} token={token} />}
-
+            : null}
+    </div>
+  );
+  const calendar = isActive
+    ? (
         <section className={styles.section} aria-label="Calendar options">
           <h2 className={styles.sectionTitle}>Keep the date</h2>
           <div className={styles.actionGrid}>
@@ -547,21 +435,162 @@ export async function ManageAppointmentView({
             </a>
           </div>
         </section>
+      )
+    : null;
+  const visitDay = formatDateInTimeZone(appointment.startTime, { weekday: 'short', month: 'short', day: 'numeric' }, timezone);
+  const visitTime = formatTimeInTimeZone(appointment.startTime.toISOString(), {}, timezone);
 
-        <div className={styles.section}>
-          {appointment.status === 'completed' && <NextVisitOfferRebook token={token} />}
-          <ManageAppointmentActions
-            appointmentStatus={appointment.status}
-            token={token}
-            rescheduleUrl={rescheduleUrl}
-            isActive={isActive}
-            salonPhone={resolvePublicSalonPhone(
-              sharedProfile,
-              capability.salonPhone,
-              confirmedDisplayMode,
+  return (
+    <CustomerBookingShell eyebrow="Appointment management">
+      <div className={styles.card}>
+        <ManageAppointmentActions
+          key={token}
+          appointmentStatus={appointment.status}
+          token={token}
+          rescheduleUrl={rescheduleUrl}
+          bookAgainUrl={`/${locale}/${resolvedSlug}/book/service`}
+          isActive={isActive}
+          clientName={appointment.clientName}
+          salonName={capability.salonName}
+          technicianName={technician[0]?.name}
+          serviceName={serviceName}
+          when={`${visitDay} · ${visitTime}`}
+          cancellationView={cancellationView}
+          salonPhone={resolvePublicSalonPhone(sharedProfile, capability.salonPhone, confirmedDisplayMode)}
+          calendar={calendar}
+          paymentSummary={appointment.status === 'cancelled' && (financialDetailsUnavailable || financialSummary?.collectedDepositCents || financialSummary?.appointmentPaymentsCents) ? paymentSummary : null}
+        >
+          <div className={styles.salonRow}>
+            <p className={styles.salonName}>{capability.salonName}</p>
+            <span
+              data-testid="appointment-status"
+              className={styles.badge}
+              data-tone={isTerminal ? 'neutral' : isAwaitingDeposit || appointment.status === 'pending' ? 'pending' : 'confirmed'}
+            >
+              {statusLabel}
+            </span>
+          </div>
+          <h1 className={styles.title}>
+            {appointment.clientName ? `${appointment.clientName}'s appointment` : 'Your appointment'}
+          </h1>
+
+          {isAwaitingDeposit
+            ? (
+                <div className={`${styles.section} ${styles.notice}`}>
+                  <p className="font-semibold">Awaiting deposit</p>
+                  <p className="mt-1">
+                    This booking is held while we wait for the deposit. It is not confirmed yet, and it
+                    cannot be changed or cancelled from here until the payment is settled.
+                  </p>
+                  {depositCheckout
+                    ? (
+                        <a
+                          className={`mt-3 ${styles.button}`}
+                          href={depositCheckout.checkoutUrl}
+                        >
+                          Resume payment
+                        </a>
+                      )
+                    : null}
+                </div>
+              )
+            : null}
+
+          <div className={styles.details}>
+            <div className={styles.detail}>
+              <CalendarDays aria-hidden="true" />
+              <div>
+                <p className={styles.detailLabel}>When</p>
+                <p className={styles.detailValue}>{formatDateInTimeZone(appointment.startTime.toISOString(), { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }, timezone)}</p>
+              </div>
+            </div>
+            <div className={styles.detail}>
+              <Clock aria-hidden="true" />
+              <div>
+                <p className={styles.detailLabel}>
+                  Salon time
+                </p>
+                <p className={styles.detailValue}>
+                  {formatTimeInTimeZone(appointment.startTime.toISOString(), {}, timezone)}
+                  {' – '}
+                  {formatTimeInTimeZone(appointment.endTime.toISOString(), {}, timezone)}
+                  {' · '}
+                  {appointment.totalDurationMinutes}
+                  {' minutes'}
+                </p>
+              </div>
+            </div>
+            <div className={styles.detail}>
+              <Scissors aria-hidden="true" />
+              <div>
+                <p className={styles.detailLabel}>Your service</p>
+                <p className={styles.detailValue}>{serviceName}</p>
+                {addOns.length > 0 && (
+                  <ul className="mt-1 space-y-0.5 text-stone-600">
+                    {addOns.map(addOn => (
+                      <li key={`${addOn.name}-${addOn.lineTotalCents}`}>
+                        {`+ ${addOn.name}${addOn.quantity > 1 ? ` ×${addOn.quantity}` : ''} · ${displayMoney(addOn.lineTotalCents)}`}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+            <div className={styles.detail}>
+              <User aria-hidden="true" />
+              <div>
+                <p className={styles.detailLabel}>With</p>
+                <p className={styles.detailValue}>{technicianName}</p>
+              </div>
+            </div>
+            {visitDestination && (
+              <div className={`${styles.detail} ${styles.location}`} data-testid="manage-visit-location">
+                <MapPin aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className={styles.detailLabel}>Where to find us</p>
+                  {visitLocationName && <p className="font-medium text-stone-900">{visitLocationName}</p>}
+                  <p className="break-words">{visitDestination}</p>
+                  {addressNotice && (
+                    <p className="mt-1 text-stone-600" data-testid="manage-address-notice">{addressNotice}</p>
+                  )}
+                  {visitInstructions.map(line => (
+                    <p className="mt-1 text-stone-600" key={line}>{line}</p>
+                  ))}
+                  {visitDirectionsUrl && (
+                    <a
+                      className={styles.textLink}
+                      href={visitDirectionsUrl}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      Get directions
+                      <ExternalLink className="size-4" aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
+              </div>
             )}
-          />
-        </div>
+          </div>
+
+          {paymentSummary}
+
+          {isPaymentWorkspaceEnabled() && ['confirmed', 'in_progress', 'completed'].includes(appointment.status ?? '')
+          && <CustomerAppointmentPayment token={token} />}
+
+          {!isPaymentWorkspaceEnabled() && isCustomerPaymentPreparationEnabled()
+          && appointment.status === 'confirmed'
+          && new Date(appointment.startTime).getTime() > Date.now()
+          && !appointment.depositHoldExpiresAt
+          && !appointment.startedAt && !appointment.completedAt && !appointment.finalTaxSnapshot
+          && !financialDetailsUnavailable
+          && financialSummary?.depositPresentationState === 'none'
+          && financialSummary.collectedDepositCents === 0
+          && financialSummary.refundedDepositCents === 0
+          && financialSummary.appointmentPaymentsCents === 0
+          && <CustomerPaymentQuotePreview key={token} token={token} />}
+
+          {appointment.status === 'completed' && <NextVisitOfferRebook token={token} />}
+        </ManageAppointmentActions>
       </div>
     </CustomerBookingShell>
   );

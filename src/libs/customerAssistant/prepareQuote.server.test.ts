@@ -11,11 +11,13 @@ const mocks = vi.hoisted(() => ({
   locationById: vi.fn(),
   technician: vi.fn(),
   deposit: vi.fn(),
+  cancellationRequirement: vi.fn(),
   nextVisitOffer: vi.fn(),
 }));
 vi.mock('@/libs/publicBookingAvailability.server', () => ({ getAnonymousCustomerBookingAvailability: mocks.availability }));
 vi.mock('@/libs/publicBookingSelection', () => ({ resolvePublicBookingSelection: mocks.selection }));
 vi.mock('@/libs/queries', () => ({ getPrimaryLocation: mocks.location, getLocationById: mocks.locationById, getTechnicianById: mocks.technician }));
+vi.mock('@/libs/cancellationPolicy.server', () => ({ resolveCancellationDepositRequirement: mocks.cancellationRequirement }));
 vi.mock('@/libs/depositPolicy.server', () => ({ getDepositPolicyForSalon: mocks.deposit }));
 vi.mock('@/libs/nextVisitOffer.server', () => ({ resolveNextVisitOfferPreview: mocks.nextVisitOffer }));
 
@@ -42,6 +44,7 @@ function input(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.cancellationRequirement.mockResolvedValue(null);
   mocks.locationById.mockResolvedValue({ id: 'loc-1', name: 'Salon', address: '1 Main', city: 'Toronto', state: 'ON', zipCode: 'M1M1M1' });
   mocks.technician.mockResolvedValue({ id: 'tech-1', name: 'Ava', isActive: true });
   mocks.location.mockResolvedValue({ name: 'Salon', address: '1 Main', city: 'Toronto', state: 'ON', zipCode: 'M1M1M1' });
@@ -60,6 +63,26 @@ beforeEach(() => {
 });
 
 describe('prepareCustomerBookingQuote', () => {
+  it('requires review of non-refundable client terms even at the same price', async () => {
+    mocks.cancellationRequirement.mockResolvedValue(2500);
+    mocks.deposit.mockResolvedValue({ active: true, amountCents: 2500, currency: 'cad', nonRefundable: true });
+    const material = await prepareCustomerBookingQuote(input());
+
+    expect(mocks.cancellationRequirement).toHaveBeenCalledWith(expect.objectContaining({ salonId: salon.id, phone: contact.phone }));
+    expect(mocks.deposit).toHaveBeenCalledWith(expect.objectContaining({ cancellationDepositCents: 2500 }));
+    expect(material?.expectedDepositFingerprint).toBe('deposit-v1:cad:2500:nr');
+    expect(material?.review.deposit).toMatchObject({ status: 'required', amountCents: 2500, label: expect.stringContaining('non-refundable') });
+  });
+
+  it('cannot silently prepare an unpaid booking if the client needs a deposit', async () => {
+    mocks.cancellationRequirement.mockResolvedValue(2500);
+    mocks.deposit.mockResolvedValue({ active: false, reason: 'account_not_charge_ready' });
+    const onDepositUnavailable = vi.fn();
+
+    expect(await prepareCustomerBookingQuote(input({ onDepositUnavailable }))).toBeNull();
+    expect(onDepositUnavailable).toHaveBeenCalledOnce();
+  });
+
   it('uses canonical selection pricing and duration with tax, deposit, policy, and default-on SMS provenance', async () => {
     const material = await prepareCustomerBookingQuote(input({
       smsConsent: { granted: true, wordingVersion: 'booking-sms-reminders-v1', selection: 'default_on' },

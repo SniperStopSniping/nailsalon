@@ -3440,6 +3440,13 @@ describe('BookConfirmClient deposit disclosure', () => {
     return JSON.parse((call[1] as RequestInit).body as string);
   }
 
+  it('keeps client-specific terms conditional until the private review', () => {
+    renderClient({ hasClientPolicy: true });
+
+    expect(screen.getByText(/A deposit may apply under the salon’s cancellation policy/)).toBeInTheDocument();
+    expect(screen.queryByTestId('booking-no-deposit')).not.toBeInTheDocument();
+  });
+
   it('test 34 — a non-entitled salon renders no disclosure', () => {
     // The disclosure has its OWN element and does NOT flow through
     // `quickFacts` / `bookingExperience`, which is plan-entitlement-gated and
@@ -4059,6 +4066,24 @@ describe('BookConfirmClient deposit disclosure', () => {
       expect(await screen.findByTestId('hold-countdown')).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: 'Continue payment' })).not.toBeInTheDocument();
       expect(document.body.innerHTML).not.toContain('cs_stale');
+    });
+
+    it('requires a new review for non-refundable terms even when the amount is unchanged', async () => {
+      fetchMock.mockResolvedValueOnce(Response.json({
+        error: {
+          code: 'DEPOSIT_CHANGED',
+          details: { deposit: { required: true, amountCents: 2500, fingerprint: 'deposit-v1:cad:2500:nr' } },
+        },
+      }, { status: 409 }));
+      renderDeposit({
+        depositDisclosure: { label: 'A $25.00 deposit is required', amountCents: 2500 },
+        depositFingerprint: 'deposit-v1:cad:2500',
+      });
+      confirm();
+      await waitFor(() => expect(screen.getByTestId('booking-deposit-disclosure')).toHaveTextContent('This deposit is non-refundable.'));
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(navigateToCheckout).not.toHaveBeenCalled();
     });
 
     it('a 409 DEPOSIT_CHANGED adopts the new amount and issues NO further POST', async () => {

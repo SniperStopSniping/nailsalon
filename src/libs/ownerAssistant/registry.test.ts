@@ -65,6 +65,7 @@ const SETTINGS_VIEW_IDS = [
   'legacy-themes',
   'booking',
   'booking-policy',
+  'cancellation-policy',
   'booking-flow',
   'smart-fit',
   'payments',
@@ -148,7 +149,7 @@ describe('every registry target resolves against the shell allowlists', () => {
           const allowed = entry.target.app === 'settings'
             ? (SETTINGS_VIEW_IDS as readonly string[])
             : entry.target.app === 'booking-rules'
-              ? ['rules', 'policies']
+              ? ['rules', 'policies', 'cancellation-policy']
               : entry.target.app === 'hours'
                 ? ['working-hours', 'time-off', 'requests']
                 : entry.target.app === 'schedule'
@@ -215,6 +216,7 @@ describe('searchRegistry answers the questions this slice must handle', () => {
     ['upload my logo', 'page_gallery'],
     ['hours', 'business_hours'],
     ['minimum notice', 'booking_rules'],
+    ['cancellation deposit', 'cancellation_protection'],
     ['address privacy', 'page_information'],
     ['hide address', 'page_information'],
     ['publish', 'page_publish'],
@@ -288,6 +290,7 @@ describe('owner IA stable destination keys', () => {
     ['calendar_block_time', 'schedule', 'block-time'],
     ['booking_rules', 'booking-rules', 'rules'],
     ['settings_booking_policy', 'booking-rules', 'policies'],
+    ['cancellation_protection', 'booking-rules', 'cancellation-policy'],
     ['settings_review_requests', 'marketing', 'reviews'],
     ['settings_smart_fit', 'marketing', 'smart-fit'],
     ['settings_communications', 'marketing', 'messages'],
