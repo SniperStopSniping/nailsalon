@@ -86,11 +86,11 @@ export function ClientCancellationControls({ salonSlug, clientId }: { salonSlug:
         Cancellation protection
       </h3>
       <dl className="mt-3 grid grid-cols-2 gap-3 rounded-2xl bg-[var(--owner-blush)] p-3 text-[var(--owner-muted)]">
-        <div>
+        <div className="flex flex-col justify-between">
           <dt className="text-xs leading-4">Same-day cancellations</dt>
           <dd className="mt-1 text-2xl font-medium text-[var(--owner-ink)]">{sameDayCount}</dd>
         </div>
-        <div className="border-l border-[var(--owner-line)] pl-3">
+        <div className="flex flex-col justify-between border-l border-[var(--owner-line)] pl-3">
           <dt className="text-xs leading-4">No-shows</dt>
           <dd className="mt-1 text-2xl font-medium text-[var(--owner-ink)]">{noShowCount}</dd>
         </div>

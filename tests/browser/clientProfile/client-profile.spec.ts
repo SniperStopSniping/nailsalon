@@ -162,6 +162,24 @@ async function mockClientProfileApi(page: import('@playwright/test').Page) {
         ? emptyClientDetail()
         : clientDetail(scenario === 'no-offer', scenario === 'financial-blocked'));
     }
+    if (url.pathname === '/api/admin/clients/client_browser/cancellation-policy' && method === 'GET') {
+      expect(url.searchParams.get('salonSlug')).toBe('isla-browser');
+
+      return json({ data: { history: {
+        policy: { enabled: true, threshold: 2, amountCents: 2500 },
+        sameDayCount: 2,
+        noShowCount: 0,
+        manuallyRequired: false,
+        depositRequired: true,
+        events: ['2026-12-22T18:30:00.000Z', '2026-11-19T15:30:00.000Z'].map((startTime, index) => ({
+          appointmentId: `cancelled_${index}`,
+          startTime,
+          cancelledAt: new Date(Date.parse(startTime) - 60 * 60 * 1000).toISOString(),
+          timeZone: 'America/Toronto',
+          forgiven: false,
+        })),
+      } } });
+    }
     if (url.pathname === '/api/admin/clients/client_browser/flags') {
       return json({ data: { client: { id: 'client_browser', phone: '4165550101', fullName: longName, adminFlags: { isProblemClient: false, flagReason: '' }, isBlocked: false, blockedReason: '', noShowCount: 0, lateCancelCount: 0 } } });
     }
@@ -249,6 +267,16 @@ test('client profile preserves navigation and canonical appointment handoff with
 
   await page.getByRole('button', { name: 'Client controls' }).click();
 
+  const controls = page.getByTestId('client-cancellation-policy');
+
+  await expect(controls.getByRole('status')).toHaveText('$25 deposit required');
+  await expect(controls.getByRole('button', { name: /Forgive cancellation/ })).toHaveCount(2);
+  await expect(controls.getByRole('button', { name: 'Remove requirement' })).toBeVisible();
+
+  await controls.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.screenshot({ path: testInfo.outputPath(`profile-cancellations-${testInfo.project.name}.png`), animations: 'disabled' });
+
+  expect(await controls.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await expect(page.getByRole('checkbox', { name: 'Do not send review requests' })).toBeVisible();
 
   await page.keyboard.press('Escape');
