@@ -1,3 +1,10 @@
+# [1.157.0](https://github.com/SniperStopSniping/nailsalon/compare/v1.156.0...v1.157.0) (2026-12-21)
+
+
+### Features
+
+* explain short-notice cancellations before Isla clients confirm ([#516](https://github.com/SniperStopSniping/nailsalon/issues/516)) ([4c809d3](https://github.com/SniperStopSniping/nailsalon/commit/4c809d39a2ca6fa778c5c8cad8b1be09e5fc60cc))
+
 # [1.156.0](https://github.com/SniperStopSniping/nailsalon/compare/v1.155.1...v1.156.0) (2026-11-29)
 
 
