@@ -188,6 +188,21 @@ describe('appointment management page', () => {
     expect(screen.getAllByText('$45.00 CAD')).toHaveLength(2);
   });
 
+  it.each([true, false])('scopes the cancellation notice to the verified Isla salon ID (match = %s)', async (isIsla) => {
+    const salonId = isIsla ? 'd9c94cb9-3962-4918-9ee2-9730696296d4' : 'another-salon';
+    verifyAppointmentAccessToken.mockResolvedValue(capability({ salonId, salonSlug: 'isla-nail-studio', appointment: { salonId } }));
+    selectResults.push([{ name: 'Russian Manicure' }], [], [{ name: 'Daniela' }]);
+    await renderPage({ locale: 'en', slug: 'isla-nail-studio', token: TOKEN });
+
+    if (isIsla) {
+      expect(screen.getByText(/Monday, August 31 at 2:00 PM/)).toBeInTheDocument();
+      expect(screen.getByText(/may ask for a deposit/)).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText(/may ask for a deposit/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Cancel appointment' })).not.toHaveAttribute('aria-haspopup');
+    }
+  });
+
   it('keeps the token on the reschedule and calendar links', async () => {
     verifyAppointmentAccessToken.mockResolvedValue(capability());
     selectResults.push([{ name: 'Russian Manicure' }], [], [{ name: 'Daniela' }]);

@@ -99,6 +99,42 @@
 .summaryBreakdown { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--owner-line-strong); display: grid; gap: 8px; color: var(--owner-muted); }
 .actionGrid { display: grid; gap: 10px; }
 .actionGrid > .error { grid-column: 1 / -1; }
+.confirmationPanel {
+  position: fixed; inset: 0; margin: auto; max-width: min(440px, calc(100% - 28px));
+  width: 100%; max-height: calc(100dvh - 36px); overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--owner-line); border-radius: 26px; padding: 22px 24px 16px;
+  background: var(--owner-surface); color: var(--owner-ink); box-shadow: 0 22px 72px rgb(53 25 40 / 18%);
+}
+.confirmationPanel:not([open]) { display: none; }
+.confirmationPanel::backdrop { background: rgb(44 25 35 / 42%); backdrop-filter: blur(4px); }
+.confirmationPanelHeader { display: flex; justify-content: space-between; align-items: center; margin: -8px -8px 6px 0; }
+.closeButton {
+  width: 44px; height: 44px; border: none; background: transparent; color: var(--owner-muted);
+  display: grid; place-items: center; border-radius: 50%; cursor: pointer;
+}
+.closeButton svg { width: 20px; height: 20px; }
+.confirmationTitle {
+  color: var(--owner-ink); font-family: var(--owner-font-display); font-weight: 400;
+  font-size: clamp(31px, 8.6vw, 38px); line-height: 1.06; letter-spacing: -.035em; text-wrap: balance;
+}
+.confirmationTime { margin: 15px 0; font-size: 14px; font-weight: 550; line-height: 1.55; }
+.confirmationCopy { color: var(--owner-muted); font-size: 15px; line-height: 1.55; }
+.confirmationActions { display: grid; margin-top: 22px; gap: 4px; }
+.confirmationActions .textLink { justify-content: center; }
+.policyNotice {
+  margin-top: 20px; padding: 16px 17px; border-radius: 18px;
+  background: var(--owner-surface-soft); font-size: 14px; line-height: 1.5; text-align: left;
+}
+@media (max-height: 740px), (max-width: 355px) {
+  .confirmationPanel { padding: 12px 16px 8px; max-width: min(440px, calc(100% - 20px)); max-height: calc(100dvh - 20px); }
+  .confirmationPanelHeader { margin-bottom: 0; }
+  .confirmationTitle { font-size: 26px; }
+  .confirmationTime { margin: 8px 0; line-height: 1.35; }
+  .confirmationCopy { font-size: 14px; line-height: 1.4; }
+  .confirmationPanel .policyNotice { margin-top: 12px; padding: 12px; line-height: 1.4; }
+  .confirmationActions { margin-top: 12px; gap: 0; }
+  .confirmationActions button { min-height: 44px; padding-block: 8px; }
+}
 .sectionTitle { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--owner-muted); font-weight: 600; margin-bottom: 12px; }
 @media (min-width: 520px) {
   .page { padding-block: 48px 64px; }

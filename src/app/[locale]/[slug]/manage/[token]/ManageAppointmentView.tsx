@@ -35,6 +35,9 @@ import type { SalonSettings } from '@/types/salonPolicy';
 
 import { ManageAppointmentActions } from './ManageAppointmentActions';
 
+// Bind Isla's notice to the verified salon, never a reusable slug or display name.
+const ISLA_NAIL_STUDIO_ID = 'd9c94cb9-3962-4918-9ee2-9730696296d4';
+
 /**
  * Why the link failed, in the customer's terms. Never leaks whether some other
  * appointment id exists — an unknown, revoked, tampered and never-issued token
@@ -551,6 +554,12 @@ export async function ManageAppointmentView({
         <div className={styles.section}>
           {appointment.status === 'completed' && <NextVisitOfferRebook token={token} />}
           <ManageAppointmentActions
+            cancellationNotice={isActive && capability.salonId === ISLA_NAIL_STUDIO_ID
+              ? {
+                  salonName: capability.salonName,
+                  when: `${formatDateInTimeZone(appointment.startTime, { weekday: 'long', month: 'long', day: 'numeric' }, timezone)} at ${formatTimeInTimeZone(appointment.startTime, {}, timezone)}`,
+                }
+              : undefined}
             appointmentStatus={appointment.status}
             token={token}
             rescheduleUrl={rescheduleUrl}

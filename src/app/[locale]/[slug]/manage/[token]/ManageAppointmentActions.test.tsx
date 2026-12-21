@@ -47,6 +47,50 @@ describe('customer cancellation recovery', () => {
     expect(screen.queryByRole('link', { name: 'Call salon' })).not.toBeInTheDocument();
   });
 
+  it('explains the possible impact before cancellation and only sends the existing request on confirmation', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}'));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ManageAppointmentActions {...props} cancellationNotice={{ salonName: 'Isla', when: 'Friday at noon' }} />);
+    const dialog = screen.getByRole('dialog', { hidden: true }) as HTMLDialogElement;
+    dialog.showModal = () => {
+      dialog.open = true;
+    };
+    dialog.close = () => {
+      dialog.open = false;
+    };
+    const trigger = screen.getByRole('button', { name: 'Cancel appointment' });
+    fireEvent.click(trigger);
+
+    expect(screen.getByRole('dialog', { name: 'Cancel this appointment?' })).toHaveAccessibleDescription(/Friday at noon.*lose income.*repeated last-minute cancellations.*may ask for a deposit/i);
+    expect(dialog).not.toHaveTextContent(/\$25|will be required/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep my appointment' }));
+
+    expect(dialog.open).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, cancel appointment' }));
+
+    expect(await screen.findByText('This appointment is cancelled.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledWith('/api/public/appointments/manage/synthetic-token', expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ action: 'cancel', reason: 'client_request' }),
+    }));
+    expect(window.confirm).not.toHaveBeenCalled();
+  });
+
+  it('retains the notice on browsers without native dialogs', () => {
+    vi.mocked(window.confirm).mockReturnValue(false);
+    render(<ManageAppointmentActions {...props} cancellationNotice={{ salonName: 'Isla', when: 'Friday at noon' }} />);
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    Object.defineProperty(dialog, 'showModal', { value: undefined });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel appointment' }));
+
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringMatching(/lose income[\s\S]*may ask for a deposit/));
+  });
+
   it('does not send a cancellation when the customer dismisses confirmation', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
