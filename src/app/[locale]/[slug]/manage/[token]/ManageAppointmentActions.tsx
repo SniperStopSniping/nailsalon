@@ -35,7 +35,7 @@ type ManageAppointmentActionsProps = {
  * action is omitted when the salon has hidden its phone; cancellation and
  * rescheduling remain available directly through the appointment link.
  */
-export function ManageAppointmentActions({ token, rescheduleUrl, appointmentStatus, isActive, salonPhone, cancellationNotice }: ManageAppointmentActionsProps) {
+export function ManageAppointmentActions({ token, rescheduleUrl, appointmentStatus, cancellationNotice, isActive, salonPhone }: ManageAppointmentActionsProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const router = useRouter();
   const [status, setStatus] = useState<'idle' | 'working' | 'cancelled' | 'error'>(appointmentStatus ? appointmentStatus === 'cancelled' ? 'cancelled' : 'idle' : isActive ? 'idle' : 'cancelled');
