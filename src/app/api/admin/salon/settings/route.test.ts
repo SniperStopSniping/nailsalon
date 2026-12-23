@@ -28,6 +28,7 @@ vi.mock('server-only', () => ({}));
 
 const {
   requireAdmin,
+  isSalonOwner,
   logAuditEvent,
   getBookingConfigForSalon,
   resolveBookingConfigFromSettings,
@@ -56,6 +57,7 @@ const {
   const billingSubscriptionRows: unknown[] = [];
   return {
     requireAdmin: vi.fn(),
+    isSalonOwner: vi.fn(() => true),
     logAuditEvent: vi.fn(),
     getBookingConfigForSalon: vi.fn(),
     resolveBookingConfigFromSettings: vi.fn(),
@@ -107,6 +109,7 @@ const {
 
 vi.mock('@/libs/adminAuth', () => ({
   requireAdmin,
+  isSalonOwner,
 }));
 
 vi.mock('@/libs/auditLog', () => ({
@@ -4822,6 +4825,86 @@ describe('/api/admin/salon/settings billing display (LG-4)', () => {
     billingSubscriptionRows.push({ status: 'active', updatedAt: new Date('2026-09-01T00:00:00Z') });
 
     const response = await patch({ billingMode: 'NONE' });
+
+    expect(response.status).toBe(403);
+    expect(db.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('/api/admin/salon/settings nightly appointment completion', () => {
+  const salon = {
+    id: 'test-nightly-salon',
+    slug: 'test-nightly-salon',
+    ownerPhone: '4165550100',
+    ownerEmail: 'owner@example.com',
+    reviewsEnabled: true,
+    rewardsEnabled: true,
+    billingMode: 'NONE',
+    stripeSubscriptionStatus: null,
+    features: {},
+    settings: { booking: { timezone: 'America/Toronto' }, merchandising: { showServiceImages: true } },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    isSalonOwner.mockReturnValue(true);
+    updatedRows.length = 0;
+    selectResults.length = 0;
+    billingSubscriptionRows.length = 0;
+    getSalonBySlug.mockResolvedValue(salon);
+    requireAdmin.mockResolvedValue({ ok: true, admin: { id: 'owner_1' } });
+    getBookingConfigForSalon.mockResolvedValue({ bufferMinutes: 10, slotIntervalMinutes: 15, currency: 'CAD', timezone: 'America/Toronto', introPriceDefaultLabel: null, firstVisitDiscountEnabled: false });
+    resolveBookingConfigFromSettings.mockReturnValue({ bufferMinutes: 10, slotIntervalMinutes: 15, currency: 'CAD', timezone: 'America/Toronto', introPriceDefaultLabel: null, firstVisitDiscountEnabled: false });
+    getDefaultLoyaltyPoints.mockReturnValue({ welcomeBonus: 0 });
+    resolveSalonLoyaltyPoints.mockReturnValue({ welcomeBonus: 0 });
+  });
+
+  const request = (method: 'GET' | 'PATCH', body?: unknown) => new Request('http://localhost/api/admin/salon/settings?salonSlug=test-nightly-salon', { method, headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+  it('defaults off in GET and persists both enable and disable without replacing sibling settings', async () => {
+    const initial = await GET(request('GET'));
+
+    expect(initial.status).toBe(200);
+    expect((await initial.json()).nightlyAppointmentCompletion).toBe(false);
+
+    updatedRows.push({ ...salon, settings: { ...salon.settings, nightlyAppointmentCompletion: true } });
+    let response = await PATCH(request('PATCH', { nightlyAppointmentCompletion: true }));
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).nightlyAppointmentCompletion).toBe(true);
+
+    const write = db.update.mock.results[0]!.value.set.mock.calls[0]![0];
+    const query = new PgDialect().sqlToQuery(write.settings as SQL);
+
+    expect(query.sql).toContain('\'{nightlyAppointmentCompletion}\'');
+    expect(query.sql).not.toContain('\'{booking}\'');
+    expect(query.sql).not.toContain('\'{merchandising}\'');
+    expect(query.params).toContain('true');
+
+    updatedRows.push({ ...salon, settings: { ...salon.settings, nightlyAppointmentCompletion: false } });
+    response = await PATCH(request('PATCH', { nightlyAppointmentCompletion: false }));
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).nightlyAppointmentCompletion).toBe(false);
+  });
+
+  it('requires the existing admin guard', async () => {
+    requireAdmin.mockResolvedValue({ ok: false, response: Response.json({ error: 'Forbidden' }, { status: 403 }) });
+    const response = await PATCH(request('PATCH', { nightlyAppointmentCompletion: true }));
+
+    expect(response.status).toBe(403);
+    expect(db.update).not.toHaveBeenCalled();
+    expect(requireAdmin).toHaveBeenCalledWith('test-nightly-salon');
+  });
+
+  it('blocks a collaborator from changing the setting while allowing read access', async () => {
+    isSalonOwner.mockReturnValue(false);
+    const initial = await GET(request('GET'));
+
+    expect(initial.status).toBe(200);
+    expect((await initial.json()).canManageNightlyAppointmentCompletion).toBe(false);
+
+    const response = await PATCH(request('PATCH', { nightlyAppointmentCompletion: true }));
 
     expect(response.status).toBe(403);
     expect(db.update).not.toHaveBeenCalled();

@@ -285,6 +285,8 @@ jobs:
             dependency_manifest_blob="$(git hash-object package.json)"
             dependency_lock_blob="$(git hash-object package-lock.json)"
             case "$dependency_manifest_blob:$dependency_lock_blob" in
+              # 1.157.0 release: only the three root version fields changed.
+              656c3539722aacc960c9c5ec389f2d83d46a5a20:8607dacf7e36dc307a6d73fdfaaf77f7b40f6ba2) ;;
               # 1.156.0 release: only the three root version fields changed.
               2adf79c4ec86d0c2a6e4199863695ed5d8126c65:03c2c5a10ac5d8b75b0bf07a2a17b36f848cdf74) ;;
               # 1.155.1 release: only the three root version fields changed.

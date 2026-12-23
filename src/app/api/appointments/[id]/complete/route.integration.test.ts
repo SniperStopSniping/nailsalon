@@ -10,8 +10,10 @@ import { PGlite } from '@electric-sql/pglite';
 import { and, eq, isNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { completeAppointment } from '@/libs/appointmentCompletion.server';
+import { runNightlyAppointmentCompletion } from '@/libs/nightlyAppointmentCompletion.server';
 import { buildBookingTaxSnapshot, DISABLED_TAX_CONFIG } from '@/libs/taxConfig';
 import * as schema from '@/models/Schema';
 
@@ -94,7 +96,7 @@ let appointmentCounter = 0;
 
 async function seedAppointment(overrides: Partial<typeof schema.appointmentSchema.$inferInsert> = {}) {
   appointmentCounter += 1;
-  const id = `appt_chk_${appointmentCounter}`;
+  const id = overrides.id ?? `appt_chk_${appointmentCounter}`;
   // Distinct slots per appointment — the 0054 anti-double-booking constraint
   // is unique on (technician, start slot) for active statuses.
   const startTime = new Date(Date.UTC(2026, 6, 1 + appointmentCounter, 14, 0, 0));
@@ -1265,6 +1267,179 @@ describe('PATCH /complete — checkout integration', () => {
     expect(appointment.paymentStatus).toBe('comp');
     expect(appointment.amountPaidCents).toBe(0);
     expect(evaluateAndFlagIfNeeded).not.toHaveBeenCalled();
+  });
+});
+
+describe('nightly appointment completion', () => {
+  const closeoutNow = new Date('2026-12-24T04:00:00.000Z'); // Dec 23, 11:00 PM in Toronto.
+
+  async function enableNightlyCloseout() {
+    await db.update(schema.salonSchema)
+      .set({
+        settings: {
+          booking: { timezone: 'America/Toronto' },
+          nightlyAppointmentCompletion: true,
+        },
+      })
+      .where(eq(schema.salonSchema.id, SALON_ID));
+  }
+
+  async function setNightlyCloseoutOff() {
+    await db.update(schema.salonSchema)
+      .set({ settings: null })
+      .where(eq(schema.salonSchema.id, SALON_ID));
+  }
+
+  async function seedNightlyAppointment(
+    id: string,
+    overrides: Partial<typeof schema.appointmentSchema.$inferInsert> = {},
+  ) {
+    return seedAppointment({
+      id,
+      technicianId: null,
+      startTime: new Date('2026-12-23T21:00:00.000Z'),
+      endTime: new Date('2026-12-24T03:00:00.000Z'),
+      ...overrides,
+    });
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(closeoutNow);
+    await enableNightlyCloseout();
+  });
+
+  afterEach(async () => {
+    await setNightlyCloseoutOff();
+    vi.useRealTimers();
+  });
+
+  it('completes an ended confirmed appointment with an unpaid balance and system audit', async () => {
+    const id = await seedNightlyAppointment('appt_nightly_complete');
+    await db.update(schema.appointmentServicesSchema)
+      .set({ priceDisplayTextSnapshot: 'From $45' })
+      .where(eq(schema.appointmentServicesSchema.appointmentId, id));
+
+    await runNightlyAppointmentCompletion();
+
+    const appointment = await loadAppointment(id);
+
+    expect(appointment).toMatchObject({
+      status: 'completed',
+      paymentStatus: 'pending',
+      amountPaidCents: 0,
+      finalPriceCents: 4500,
+      tipCents: 0,
+    });
+    expect(appointment.completedAt).toEqual(closeoutNow);
+    expect(await db.select().from(schema.appointmentPaymentSchema)
+      .where(eq(schema.appointmentPaymentSchema.appointmentId, id))).toHaveLength(0);
+
+    const [audit] = await db.select().from(schema.appointmentAuditLogSchema)
+      .where(and(eq(schema.appointmentAuditLogSchema.appointmentId, id), eq(schema.appointmentAuditLogSchema.action, 'completed')));
+
+    expect(audit).toMatchObject({
+      action: 'completed',
+      performedBy: 'system:nightly-completion',
+      performedByRole: 'system',
+      reason: 'Automatically completed at 11 PM local time',
+    });
+  });
+
+  it('is idempotent and leaves staff-started, pending, no-show, cancelled, prior-day, and deleted rows alone', async () => {
+    const completeId = await seedNightlyAppointment('appt_nightly_idempotent');
+    const inProgressId = await seedNightlyAppointment('appt_nightly_in_progress', { status: 'in_progress' });
+    const pendingId = await seedNightlyAppointment('appt_nightly_pending', { status: 'pending' });
+    const noShowId = await seedNightlyAppointment('appt_nightly_no_show', { status: 'no_show' });
+    const cancelledId = await seedNightlyAppointment('appt_nightly_cancelled', { status: 'cancelled' });
+    const priorDayId = await seedNightlyAppointment('appt_nightly_prior_day', {
+      startTime: new Date('2026-12-22T21:00:00.000Z'),
+      endTime: new Date('2026-12-23T03:00:00.000Z'),
+    });
+    const deletedId = await seedNightlyAppointment('appt_nightly_deleted', { deletedAt: new Date('2026-12-23T10:00:00.000Z') });
+    await runNightlyAppointmentCompletion();
+    const first = await loadAppointment(completeId);
+    await runNightlyAppointmentCompletion();
+    const second = await loadAppointment(completeId);
+
+    expect(first.status).toBe('completed');
+    expect(second.completedAt).toEqual(first.completedAt);
+
+    for (const id of [inProgressId, pendingId, noShowId, cancelledId, priorDayId, deletedId]) {
+      expect((await loadAppointment(id)).status).not.toBe('completed');
+    }
+
+    expect((await db.select().from(schema.appointmentAuditLogSchema)
+      .where(and(eq(schema.appointmentAuditLogSchema.appointmentId, completeId), eq(schema.appointmentAuditLogSchema.action, 'completed'))))).toHaveLength(1);
+  });
+
+  it('uses the booked discount and existing deposit without inventing a payment', async () => {
+    const id = await seedNightlyAppointment('nightly_deposit', {
+      invoiceCurrency: 'CAD',
+      totalPrice: 4000,
+      discountAmountCents: 500,
+      discountLabel: 'Welcome',
+    });
+    await addPaidDeposit(id);
+    await runNightlyAppointmentCompletion();
+
+    expect(await loadAppointment(id)).toMatchObject({
+      status: 'completed',
+      paymentStatus: 'partially_paid',
+      amountPaidCents: 0,
+      finalSubtotalCents: 4500,
+      finalDiscountCents: 500,
+      finalPriceCents: 4000,
+    });
+    expect(await db.select().from(schema.appointmentPaymentSchema)).toHaveLength(0);
+    expect(await db.select().from(schema.appointmentDepositSchema)).toMatchObject([{ status: 'paid', amountCents: 2500 }]);
+  });
+
+  it('rechecks a competing no-show, moved visit, or opt-out after selection', async () => {
+    const id = await seedNightlyAppointment('nightly_race');
+    const original = await loadAppointment(id);
+    const attempt = () => completeAppointment({ actorRole: 'nightly', appointment: original });
+    await db.update(schema.appointmentSchema).set({ status: 'no_show' }).where(eq(schema.appointmentSchema.id, id));
+
+    expect((await attempt()).ok).toBe(false);
+    expect((await loadAppointment(id)).status).toBe('no_show');
+
+    await db.update(schema.appointmentSchema).set({ status: 'confirmed', endTime: new Date('2026-12-24T03:15:00Z') })
+      .where(eq(schema.appointmentSchema.id, id));
+
+    expect((await attempt()).ok).toBe(false);
+
+    await db.update(schema.appointmentSchema).set({ endTime: original.endTime }).where(eq(schema.appointmentSchema.id, id));
+    await setNightlyCloseoutOff();
+
+    expect((await attempt()).ok).toBe(false);
+
+    await expectNoCompletionMutation(id);
+  });
+
+  it('honours the local cutoff, tenant boundary and late appointments even on retry', async () => {
+    const atCutoff = await seedNightlyAppointment('nightly_cutoff', { endTime: closeoutNow });
+    const late = await seedNightlyAppointment('nightly_late', { endTime: new Date('2026-12-24T04:01:00Z') });
+    const other = await seedNightlyAppointment('nightly_other', { salonId: OTHER_SALON_ID });
+    vi.setSystemTime(new Date('2026-12-24T03:59:59Z'));
+    await runNightlyAppointmentCompletion();
+    await expectNoCompletionMutation(atCutoff);
+    vi.setSystemTime(new Date('2026-12-24T04:15:00Z'));
+    await runNightlyAppointmentCompletion();
+
+    expect((await loadAppointment(atCutoff)).status).toBe('completed');
+
+    await expectNoCompletionMutation(late);
+    await expectNoCompletionMutation(other);
+  });
+
+  it('does not close out an appointment when the salon setting is disabled', async () => {
+    await setNightlyCloseoutOff();
+    const id = await seedNightlyAppointment('appt_nightly_disabled');
+
+    await runNightlyAppointmentCompletion();
+
+    expect((await loadAppointment(id)).status).toBe('confirmed');
   });
 });
 

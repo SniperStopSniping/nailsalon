@@ -389,6 +389,9 @@ export type StoredBookingExperience = {
  * Includes module enable/disable toggles and visibility policy.
  */
 export type SalonSettings = {
+  /** Complete the salon’s ended, confirmed visits at 11 PM local time when enabled. */
+  nightlyAppointmentCompletion?: boolean;
+
   // Booking behavior
   allowSameDayBooking?: boolean; // default: true
   requireDepositForNew?: boolean; // default: false

@@ -2,14 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { POST } from './route';
 
-const { processAppointmentReminders, sweepExpiredApprovalRequests } = vi.hoisted(() => ({
+const { processAppointmentReminders, runNightlyAppointmentCompletion, sweepExpiredApprovalRequests } = vi.hoisted(() => ({
   processAppointmentReminders: vi.fn(),
+  runNightlyAppointmentCompletion: vi.fn(),
   sweepExpiredApprovalRequests: vi.fn(),
 }));
 
 vi.mock('@/libs/appointmentReminders', () => ({
   processAppointmentReminders,
 }));
+
+vi.mock('@/libs/nightlyAppointmentCompletion.server', () => ({
+  runNightlyAppointmentCompletion,
+}));
+
+const EMPTY_NIGHTLY = { scanned: 0, completed: 0, skipped: 0, failed: 0 };
 
 // L1 PR5 — the approval-request sweep piggybacks on this cron (vercel.json
 // stays zero-diff); mocked here exactly like appointmentReminders above so
@@ -30,6 +37,7 @@ describe('POST /api/reminders/process', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    runNightlyAppointmentCompletion.mockResolvedValue(EMPTY_NIGHTLY);
     delete process.env.CRON_SECRET;
     sweepExpiredApprovalRequests.mockResolvedValue(EMPTY_APPROVAL_SWEEP_SUMMARY);
   });
@@ -48,6 +56,7 @@ describe('POST /api/reminders/process', () => {
     }));
 
     expect(response.status).toBe(500);
+    expect(runNightlyAppointmentCompletion).not.toHaveBeenCalled();
     expect(processAppointmentReminders).not.toHaveBeenCalled();
     expect(sweepExpiredApprovalRequests).not.toHaveBeenCalled();
   });
@@ -63,6 +72,7 @@ describe('POST /api/reminders/process', () => {
     }));
 
     expect(response.status).toBe(401);
+    expect(runNightlyAppointmentCompletion).not.toHaveBeenCalled();
     expect(processAppointmentReminders).not.toHaveBeenCalled();
     expect(sweepExpiredApprovalRequests).not.toHaveBeenCalled();
   });
@@ -103,6 +113,7 @@ describe('POST /api/reminders/process', () => {
         sameDaySent: 1,
         skipped: 1,
         failures: 0,
+        nightlyCompletion: EMPTY_NIGHTLY,
         approvalRequests: {
           scanned: 2,
           expired: 1,
@@ -111,6 +122,7 @@ describe('POST /api/reminders/process', () => {
         },
       },
     });
+    expect(runNightlyAppointmentCompletion).toHaveBeenCalledTimes(1);
     expect(processAppointmentReminders).toHaveBeenCalledTimes(1);
     expect(sweepExpiredApprovalRequests).toHaveBeenCalledTimes(1);
   });
@@ -135,6 +147,7 @@ describe('POST /api/reminders/process', () => {
     }));
 
     expect(response.status).toBe(200);
+    expect(runNightlyAppointmentCompletion).toHaveBeenCalledTimes(1);
     expect(processAppointmentReminders).toHaveBeenCalledTimes(1);
     expect(sweepExpiredApprovalRequests).toHaveBeenCalledTimes(1);
   });

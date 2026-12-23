@@ -1,5 +1,8 @@
 import { processAppointmentReminders } from '@/libs/appointmentReminders';
 import { sweepExpiredApprovalRequests } from '@/libs/approvalRequestSweeper';
+import { runNightlyAppointmentCompletion } from '@/libs/nightlyAppointmentCompletion.server';
+
+export const maxDuration = 300;
 
 type ErrorResponse = {
   error: {
@@ -37,13 +40,24 @@ async function handleProcess(request: Request): Promise<Response> {
       );
     }
 
-    const result = await processAppointmentReminders();
-    // L1 PR5 — the lapsed request-approval sweep piggybacks on this EXISTING
-    // cron rather than adding a new one (vercel.json's cron allowlist stays
-    // zero-diff). See approvalRequestSweeper.ts for why this is a latency
-    // optimization, never a correctness dependency.
-    const approvalRequests = await sweepExpiredApprovalRequests();
-    return Response.json({ data: { ...result, approvalRequests } });
+    // Let the reminder and expiry work finish independently of checkouts.
+    // Await both branches even if one rejects so a retry can't interrupt
+    // in-flight writes in the other.
+    const [reminders, completion] = await Promise.allSettled([
+      (async () => {
+        const result = await processAppointmentReminders();
+        const approvalRequests = await sweepExpiredApprovalRequests();
+        return { ...result, approvalRequests };
+      })(),
+      runNightlyAppointmentCompletion(),
+    ]);
+    if (reminders.status === 'rejected') {
+      throw reminders.reason;
+    }
+    if (completion.status === 'rejected') {
+      throw completion.reason;
+    }
+    return Response.json({ data: { ...reminders.value, nightlyCompletion: completion.value } });
   } catch (error) {
     console.error('[REMINDERS] Failed to process appointment reminders:', error);
     return Response.json(
