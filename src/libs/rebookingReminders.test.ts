@@ -128,6 +128,40 @@ describe('automatic rebooking reminders', () => {
     expect(await rebookingReminderSendContext(salonId, appointmentId, DUE_NOW)).toBeNull();
   });
 
+  it('excludes historical attendance repairs at selection and dispatch without blocking new visits', async () => {
+    const { salonId, appointmentId } = await seed();
+    await db.insert(schema.appointmentAuditLogSchema).values({
+      id: 'history-test',
+      appointmentId,
+      salonId,
+      action: 'completed',
+      performedBy: 'system:historical-completion',
+      performedByRole: 'system',
+    });
+    const { materializeRebookingReminders, rebookingReminderSendContext } = await import('./rebookingReminders.server');
+
+    expect(await rebookingReminderSendContext(salonId, appointmentId, DUE_NOW)).toBeNull();
+
+    await materializeRebookingReminders(DUE_NOW);
+
+    expect(await db.select().from(schema.communicationIntentSchema)
+      .where(eq(schema.communicationIntentSchema.appointmentId, appointmentId))).toHaveLength(0);
+
+    const normal = await seed();
+    await db.insert(schema.appointmentAuditLogSchema).values({
+      id: 'nightly-test',
+      appointmentId: normal.appointmentId,
+      salonId: normal.salonId,
+      action: 'completed',
+      performedBy: 'system:nightly-completion',
+      performedByRole: 'system',
+    });
+
+    expect(await rebookingReminderSendContext(normal.salonId, normal.appointmentId, DUE_NOW)).not.toBeNull();
+
+    await materializeRebookingReminders(DUE_NOW);
+  });
+
   it('can resolve a service interval override from the booked service snapshot', async () => {
     const { salonId, appointmentId } = await seed({ message: 'Book {{service_name}}: {{booking_link}}' });
     const serviceId = `rebooking-service-${sequence}`;

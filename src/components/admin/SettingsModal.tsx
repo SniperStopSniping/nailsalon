@@ -2084,6 +2084,9 @@ export function SettingsModal({
   // Per-view unsaved-edit tracking (explicit-save views only; autosave views
   // never hold unsaved state)
   const [bookingConfigDirty, setBookingConfigDirty] = useState(false);
+  const [nightlyAppointmentCompletion, setNightlyAppointmentCompletion] = useState(false);
+  const [savedNightlyAppointmentCompletion, setSavedNightlyAppointmentCompletion] = useState(false);
+  const [canManageNightlyAppointmentCompletion, setCanManageNightlyAppointmentCompletion] = useState(false);
   const [bookingFlowDirty, setBookingFlowDirty] = useState(false);
   const [bookingFlowSaving, setBookingFlowSaving] = useState(false);
   const [bookingFlowExitMessage, setBookingFlowExitMessage] = useState<string | null>(null);
@@ -2452,6 +2455,9 @@ export function SettingsModal({
         setBookingPolicyError(null);
         setBillingMode(data.billingMode ?? 'NONE');
         setSubscriptionStatus(data.subscriptionStatus ?? null);
+        setNightlyAppointmentCompletion(data.nightlyAppointmentCompletion === true);
+        setSavedNightlyAppointmentCompletion(data.nightlyAppointmentCompletion === true);
+        setCanManageNightlyAppointmentCompletion(data.canManageNightlyAppointmentCompletion === true);
         setBookingConfigForm({
           confirmationMode: data.bookingConfig?.confirmationMode ?? 'instant',
           bufferMinutes: data.bookingConfig?.bufferMinutes ?? 10,
@@ -2639,6 +2645,9 @@ export function SettingsModal({
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            ...(view === 'booking' && nightlyAppointmentCompletion !== savedNightlyAppointmentCompletion
+              ? { nightlyAppointmentCompletion }
+              : {}),
             bookingConfig: view === 'currency'
               ? { currency: bookingConfigForm.currency }
               : {
@@ -2678,6 +2687,8 @@ export function SettingsModal({
           data.bookingConfig?.minimumNoticeMinutes
           ?? bookingConfigForm.minimumNoticeMinutes,
       });
+      setNightlyAppointmentCompletion(data.nightlyAppointmentCompletion === true);
+      setSavedNightlyAppointmentCompletion(data.nightlyAppointmentCompletion === true);
       setBookingConfigSaved(true);
       setBookingConfigDirty(false);
       router.refresh();
@@ -2688,6 +2699,8 @@ export function SettingsModal({
     }
   }, [
     bookingConfigForm,
+    nightlyAppointmentCompletion,
+    savedNightlyAppointmentCompletion,
     bookingConfigSaving,
     bookingConfigHydrated,
     view,
@@ -4100,6 +4113,26 @@ export function SettingsModal({
                     )
                   : (
                       <div className="space-y-4 p-4">
+                        <div className="rounded-2xl border border-[var(--owner-line)] bg-[var(--owner-surface)] p-4">
+                          <label className="flex items-start gap-3">
+                            <input
+                              type="checkbox"
+                              checked={nightlyAppointmentCompletion}
+                              disabled={!canManageNightlyAppointmentCompletion}
+                              onChange={(event) => {
+                                setNightlyAppointmentCompletion(event.target.checked);
+                                setBookingConfigDirty(true);
+                                setBookingConfigSaved(false);
+                              }}
+                              className="mt-1 size-5 accent-[var(--owner-accent)]"
+                            />
+                            <span>
+                              <span className="block font-semibold text-[var(--owner-ink)]">Complete ended appointments at 11 PM</span>
+                              <span className="mt-1 block text-sm text-[var(--owner-muted)]">At 11 PM local time, Luster completes today’s ended, confirmed appointments at their booked prices, including starting prices. Mark no-shows and adjust prices before 11 PM. No new payment is recorded.</span>
+                            </span>
+                          </label>
+                        </div>
+
                         <div className="grid gap-3 sm:grid-cols-2">
                           <label className="flex flex-col gap-1">
                             <span className="text-xs font-semibold uppercase tracking-wide text-[var(--owner-muted)]">

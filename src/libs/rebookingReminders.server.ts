@@ -89,6 +89,15 @@ const candidateColumns = (now: Date) => sql`
   ) AS has_later_completed
 `;
 
+// Historical attendance corrections restore visit history only. The same
+// audit marker excludes them both at selection and at final dispatch.
+const maySendForCompletion = sql`NOT EXISTS (
+  SELECT 1 FROM appointment_audit_log audit
+  WHERE audit.salon_id = a.salon_id AND audit.appointment_id = a.id
+    AND audit.action = 'completed' AND audit.performed_by_role = 'system'
+    AND audit.performed_by = 'system:historical-completion'
+)`;
+
 const candidateJoins = sql`
   FROM appointment a
   JOIN rebooking_reminder_settings config ON config.salon_id = a.salon_id
@@ -114,6 +123,7 @@ export async function rebookingReminderSendContext(salonId: string, appointmentI
     SELECT ${candidateColumns(now)} ${candidateJoins}
     WHERE a.id = ${appointmentId} AND a.salon_id = ${salonId}
       AND a.status = 'completed' AND a.completed_at IS NOT NULL AND a.deleted_at IS NULL
+      AND ${maySendForCompletion}
       AND s.is_active = true AND s.deleted_at IS NULL
       AND c.archived_at IS NULL AND c.merged_into_client_id IS NULL
     LIMIT 1
@@ -148,6 +158,7 @@ const candidatePool = (now: Date) => sql`
       ${candidateJoins}
     WHERE config.enabled = true AND config.enabled_at IS NOT NULL
       AND a.status = 'completed' AND a.completed_at IS NOT NULL AND a.deleted_at IS NULL
+      AND ${maySendForCompletion}
       AND a.completed_at <= ${now}::timestamptz - interval '6 days'
       AND a.completed_at >= ${now}::timestamptz - interval '54 weeks'
       AND a.completed_at >= ${now}::timestamptz

@@ -14,7 +14,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { requireAdmin } from '@/libs/adminAuth';
+import { isSalonOwner, requireAdmin } from '@/libs/adminAuth';
 import { logAuditEvent } from '@/libs/auditLog';
 import { resolveSalonBillingDisplay } from '@/libs/billing/salonBillingDisplay';
 import { bookingConfigSchema, getBookingConfigForSalon, resolveBookingConfigFromSettings } from '@/libs/bookingConfig';
@@ -88,6 +88,7 @@ const adminUpdateSchema = z.object({
   reviewsEnabled: z.boolean().optional(),
   rewardsEnabled: z.boolean().optional(),
   bookingConfig: bookingConfigSchema.partial().optional(),
+  nightlyAppointmentCompletion: z.boolean().optional(),
   bookingNotifications: bookingNotificationSettingsUpdateSchema.optional(),
   communications: communicationSettingsUpdateSchema.optional(),
   salonEmailNotifications: salonEmailNotificationSettingsUpdateSchema.optional(),
@@ -328,6 +329,8 @@ export async function GET(request: Request): Promise<Response> {
       reviewsEnabled: salon.reviewsEnabled ?? true,
       rewardsEnabled: salon.rewardsEnabled ?? true,
       bookingConfig,
+      nightlyAppointmentCompletion: ((salon.settings as SalonSettings | null | undefined) ?? {}).nightlyAppointmentCompletion === true,
+      canManageNightlyAppointmentCompletion: isSalonOwner(guard.admin, salon.id),
       networkNoShow: { active: networkActive, protection: readNoShowProtection(salon.settings as SalonSettings), canRequireDeposit: networkCanCollect?.active === true },
       depositPolicy: {
         collectionLive: depositCollectionLive,
@@ -470,6 +473,9 @@ export async function PATCH(request: Request): Promise<Response> {
     }
 
     const updates = validated.data;
+    if (updates.nightlyAppointmentCompletion !== undefined && !isSalonOwner(guard.admin, salon.id)) {
+      return Response.json({ error: 'Forbidden', message: 'Only the salon owner can change nightly appointment completion.' }, { status: 403 });
+    }
     // UX-OD-02 (Stage 1): the write gate that used to stand here covered
     // exactly `bookingExperienceAppearance` and `bookingPolicy`, whose schemas
     // carry exactly the six fields that are now universal — primaryColor,
@@ -572,6 +578,14 @@ export async function PATCH(request: Request): Promise<Response> {
       nextSettings = { ...currentSettings };
       return nextSettings;
     };
+
+    if (updates.nightlyAppointmentCompletion !== undefined) {
+      const current = currentSettings.nightlyAppointmentCompletion === true;
+      before.nightlyAppointmentCompletion = current;
+      after.nightlyAppointmentCompletion = updates.nightlyAppointmentCompletion;
+      ensureNextSettings().nightlyAppointmentCompletion = updates.nightlyAppointmentCompletion;
+      touchedSettingsKeys.push('nightlyAppointmentCompletion');
+    }
 
     if (updates.reviewsEnabled !== undefined && updates.reviewsEnabled !== salon.reviewsEnabled) {
       before.reviewsEnabled = salon.reviewsEnabled;
@@ -975,6 +989,9 @@ export async function PATCH(request: Request): Promise<Response> {
         END
       `;
 
+      if (touchedSettingsKeys.includes('nightlyAppointmentCompletion')) {
+        settingsExpression = sql`jsonb_set(${settingsExpression}, '{nightlyAppointmentCompletion}', ${JSON.stringify(updates.nightlyAppointmentCompletion)}::jsonb)`;
+      }
       if (touchedSettingsKeys.includes('booking')) {
         settingsExpression = sql`jsonb_set(${settingsExpression}, '{booking}', ${JSON.stringify(settingsToPersist.booking)}::jsonb)`;
       }
@@ -1263,6 +1280,7 @@ export async function PATCH(request: Request): Promise<Response> {
         reviewsEnabled: salon.reviewsEnabled ?? true,
         rewardsEnabled: salon.rewardsEnabled ?? true,
         bookingConfig: currentBookingConfig,
+        nightlyAppointmentCompletion: currentSettings.nightlyAppointmentCompletion === true,
         bookingExperience: currentBookingExperience,
         bookingExperienceEntitlement,
         bookingNotifications: currentBookingNotifications,
@@ -1433,6 +1451,7 @@ export async function PATCH(request: Request): Promise<Response> {
       reviewsEnabled: updatedSalon.reviewsEnabled ?? true,
       rewardsEnabled: updatedSalon.rewardsEnabled ?? true,
       bookingConfig,
+      nightlyAppointmentCompletion: ((updatedSalon.settings as SalonSettings | null | undefined) ?? {}).nightlyAppointmentCompletion === true,
       ...(depositCopyWarning ? { depositCopyWarning } : {}),
       networkNoShow: {
         active: updatedNetworkActive,

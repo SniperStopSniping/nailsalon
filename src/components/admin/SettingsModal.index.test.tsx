@@ -261,6 +261,8 @@ function mockEndpoints(options: {
           firstVisitDiscountEnabled: false,
           clientChangeCutoffHours: 24,
         },
+        nightlyAppointmentCompletion: false,
+        canManageNightlyAppointmentCompletion: true,
         merchandising: { featureLusterManicure: true },
         bookingNotifications: {},
         ownerPhonePresent: true,
@@ -428,6 +430,19 @@ describe('SettingsModal index', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows nightly completion in Booking rules and sends it only when toggled', async () => {
+    render(<SettingsModal initialView="booking" leafOnly onClose={vi.fn()} salonSlug="salon-a" userName="Daniela" />);
+    const toggle = await screen.findByRole('checkbox', { name: /complete ended appointments at 11 pm/i });
+
+    expect(toggle).not.toBeChecked();
+
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Save booking rules' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) =>
+      typeof init?.body === 'string' && JSON.parse(init.body).nightlyAppointmentCompletion === true,
+    )).toBe(true));
   });
 
   it('opens the canonical Booking Page business editor without a competing parking form', async () => {
