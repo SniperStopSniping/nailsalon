@@ -557,6 +557,7 @@ export async function ManageAppointmentView({
             cancellationNotice={isActive && capability.salonId === ISLA_NAIL_STUDIO_ID
               ? {
                   salonName: capability.salonName,
+                  startTimeMs: appointment.startTime.getTime(),
                   when: `${formatDateInTimeZone(appointment.startTime, { weekday: 'long', month: 'long', day: 'numeric' }, timezone)} at ${formatTimeInTimeZone(appointment.startTime, {}, timezone)}`,
                 }
               : undefined}

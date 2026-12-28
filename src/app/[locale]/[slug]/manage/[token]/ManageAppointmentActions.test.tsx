@@ -6,6 +6,9 @@ import { ManageAppointmentActions } from './ManageAppointmentActions';
 const refresh = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 
+const hour = 60 * 60 * 1000;
+const notice = (hours: number) => ({ salonName: 'Isla', when: 'Friday at noon', startTimeMs: Date.now() + hours * hour });
+
 const props = {
   token: 'synthetic-token',
   rescheduleUrl: '/en/synthetic/manage/synthetic-token/reschedule',
@@ -50,7 +53,7 @@ describe('customer cancellation recovery', () => {
   it('explains the possible impact before cancellation and only sends the existing request on confirmation', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}'));
     vi.stubGlobal('fetch', fetchMock);
-    render(<ManageAppointmentActions {...props} cancellationNotice={{ salonName: 'Isla', when: 'Friday at noon' }} />);
+    render(<ManageAppointmentActions {...props} cancellationNotice={notice(2)} />);
     const dialog = screen.getByRole('dialog', { hidden: true }) as HTMLDialogElement;
     dialog.showModal = () => {
       dialog.open = true;
@@ -61,7 +64,7 @@ describe('customer cancellation recovery', () => {
     const trigger = screen.getByRole('button', { name: 'Cancel appointment' });
     fireEvent.click(trigger);
 
-    expect(screen.getByRole('dialog', { name: 'Cancel this appointment?' })).toHaveAccessibleDescription(/Friday at noon.*lose income.*repeated last-minute cancellations.*may ask for a deposit/i);
+    expect(screen.getByRole('dialog', { name: 'Cancel this appointment?' })).toHaveAccessibleDescription(/Friday at noon.*avoid losing income.*occasional cancellations are completely understandable.*repeated last-minute cancellations may require a deposit/i);
     expect(dialog).not.toHaveTextContent(/\$25|will be required/);
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep my appointment' }));
@@ -81,14 +84,51 @@ describe('customer cancellation recovery', () => {
     expect(window.confirm).not.toHaveBeenCalled();
   });
 
-  it('retains the notice on browsers without native dialogs', () => {
+  it('rechecks the 24-hour window each time the dialog opens', () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    vi.setSystemTime(now);
+    render(<ManageAppointmentActions {...props} cancellationNotice={notice(48)} />);
+    const dialog = screen.getByRole('dialog', { hidden: true }) as HTMLDialogElement;
+    dialog.showModal = () => {
+      dialog.open = true;
+    };
+    const trigger = screen.getByRole('button', { name: 'Cancel appointment' });
+    for (const elapsed of [0, 24 * hour - 1]) {
+      vi.setSystemTime(now + elapsed);
+      fireEvent.click(trigger);
+
+      expect(dialog).toHaveAccessibleDescription(/Thanks for letting us know in advance/);
+      expect(dialog).not.toHaveTextContent(/income|deposit/i);
+      expect(dialog).toHaveAttribute('aria-describedby', 'cancel-when cancel-notice');
+
+      dialog.open = false;
+    }
+
+    vi.setSystemTime(now + 24 * hour);
+    fireEvent.click(trigger);
+
+    expect(dialog).toHaveAccessibleDescription(/avoid losing income.*may require a deposit/);
+  });
+
+  it.each([48, 24, 1, 0, -1])('uses the same timing without native dialogs (%s hours remaining)', (hours) => {
+    vi.useFakeTimers();
     vi.mocked(window.confirm).mockReturnValue(false);
-    render(<ManageAppointmentActions {...props} cancellationNotice={{ salonName: 'Isla', when: 'Friday at noon' }} />);
+    render(<ManageAppointmentActions {...props} cancellationNotice={notice(hours)} />);
     const dialog = screen.getByRole('dialog', { hidden: true });
     Object.defineProperty(dialog, 'showModal', { value: undefined });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel appointment' }));
 
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringMatching(/lose income[\s\S]*may ask for a deposit/));
+    const prompt = vi.mocked(window.confirm).mock.calls[0]?.[0];
+
+    expect(prompt).toContain('Cancel this appointment?');
+
+    if (hours > 0 && hours <= 24) {
+      expect(prompt).toMatch(/avoid losing income[\s\S]*may require a deposit/);
+    } else {
+      expect(prompt).not.toMatch(/income|deposit/i);
+      expect(prompt).toContain(hours > 24 ? 'in advance' : 'plans can change');
+    }
   });
 
   it('does not send a cancellation when the customer dismisses confirmation', () => {

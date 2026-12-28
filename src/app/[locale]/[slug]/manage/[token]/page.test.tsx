@@ -196,9 +196,9 @@ describe('appointment management page', () => {
 
     if (isIsla) {
       expect(screen.getByText(/Monday, August 31 at 2:00 PM/)).toBeInTheDocument();
-      expect(screen.getByText(/may ask for a deposit/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Cancel appointment' })).toHaveAttribute('aria-haspopup', 'dialog');
     } else {
-      expect(screen.queryByText(/may ask for a deposit/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Cancel appointment' })).not.toHaveAttribute('aria-haspopup');
     }
   });
