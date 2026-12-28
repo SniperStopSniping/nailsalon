@@ -4,7 +4,7 @@ const status = query.get('status') ?? 'confirmed';
 const long = query.has('long');
 const startTime = new Date(query.has('closed') ? '2026-01-01T15:00:00Z' : '2099-10-12T15:00:00Z');
 const salon = {
-  id: 'fixture-salon',
+  id: query.has('isla') ? 'd9c94cb9-3962-4918-9ee2-9730696296d4' : 'fixture-salon',
   slug: 'fixture',
   name: 'Isla Nail Studio',
   phone: '+14165550100',

@@ -144,11 +144,12 @@ test('long dialog titles stay legible beside reachable Back and Save actions', a
   // dialog can produce fractional touch-target heights in WebKit.
   await expect(dialog).toHaveCSS('transform', 'none');
 
-  // Chromium can round the two edges separately in Playwright's boundingBox()
-  // (a 44px button was reported as 43.999996px). Read the DOMRect height directly.
+  // Mobile Chromium can report a 44px button as 43.999996px even in DOMRect.
+  // Check the exact CSS height and normalize only sub-thousandth pixel noise
+  // in the rendered height so a scaled-down control still fails.
   const measure = (element: Element) => {
     const { top, bottom, height } = element.getBoundingClientRect();
-    return { top, bottom, height };
+    return { top, bottom, height, cssHeight: Number.parseFloat(getComputedStyle(element).height) };
   };
   const bounds = await title.evaluate(measure);
   const back = await dialog.getByRole('button', { name: 'Services', exact: true }).evaluate(measure);
@@ -157,8 +158,12 @@ test('long dialog titles stay legible beside reachable Back and Save actions', a
   expect(bounds.top).toBeGreaterThanOrEqual(back.bottom);
   expect(bounds.top).toBeGreaterThanOrEqual(save.bottom);
   expect(bounds.height).toBeLessThanOrEqual(60);
-  expect(back.height).toBeGreaterThanOrEqual(44);
-  expect(save.height).toBeGreaterThanOrEqual(44);
+
+  for (const button of [back, save]) {
+    expect(button.cssHeight).toBeGreaterThanOrEqual(44);
+    expect(Number(button.height.toFixed(3))).toBeGreaterThanOrEqual(44);
+  }
+
   expect(await title.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 
   await page.screenshot({ path: testInfo.outputPath('shared-dialog-long-title.png') });

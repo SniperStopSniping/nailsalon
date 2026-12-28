@@ -3,12 +3,25 @@
 import { Phone, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { NoShowReviewRequest } from '@/components/appointments/NoShowReviewRequest';
 import styles from '@/components/customer-booking/customer-booking.module.css';
 
-const noticeCopy = 'We understand that plans change. If your nail tech can’t fill your spot on short notice, they lose income. Even a little notice helps them offer that time to someone else.';
-const depositCopy = 'After repeated last-minute cancellations, we may ask for a deposit when you book again.';
+const advanceCopy = 'Thanks for letting us know in advance. This gives us time to offer your spot to someone else. 🤍';
+const shortNoticeCopy = 'We completely understand that life happens and plans can change. Giving us as much notice as possible helps your nail tech fill the appointment and avoid losing income. We really appreciate your consideration. 🤍';
+const depositCopy = 'While occasional cancellations are completely understandable, repeated last-minute cancellations may require a deposit for future bookings.';
+
+function cancellationMessage(startTimeMs: number) {
+  const remainingMs = startTimeMs - Date.now();
+  if (remainingMs <= 0) {
+    return { copy: 'We understand that plans can change.', deposit: null };
+  }
+  if (remainingMs <= 24 * 60 * 60 * 1000) {
+    return { copy: shortNoticeCopy, deposit: depositCopy };
+  }
+  return { copy: advanceCopy, deposit: null };
+}
 
 type ManageAppointmentActionsProps = {
   token: string;
@@ -16,7 +29,7 @@ type ManageAppointmentActionsProps = {
   appointmentStatus?: string;
   isActive: boolean;
   salonPhone?: string | null;
-  cancellationNotice?: { salonName: string; when: string };
+  cancellationNotice?: { salonName: string; startTimeMs: number; when: string };
 };
 
 /**
@@ -38,14 +51,18 @@ type ManageAppointmentActionsProps = {
 export function ManageAppointmentActions({ token, rescheduleUrl, appointmentStatus, cancellationNotice, isActive, salonPhone }: ManageAppointmentActionsProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const router = useRouter();
+  const [message, setMessage] = useState<ReturnType<typeof cancellationMessage> | null>(null);
   const [status, setStatus] = useState<'idle' | 'working' | 'cancelled' | 'error'>(appointmentStatus ? appointmentStatus === 'cancelled' ? 'cancelled' : 'idle' : isActive ? 'idle' : 'cancelled');
   function requestCancellation() {
-    if (dialog.current?.showModal) {
+    const notice = cancellationNotice && cancellationMessage(cancellationNotice.startTimeMs);
+    if (notice && dialog.current?.showModal) {
+      // Make the current description available before the browser announces the dialog.
+      flushSync(() => setMessage(notice));
       dialog.current.showModal();
       return;
     }
     const question = 'Cancel this appointment?';
-    if (window.confirm(cancellationNotice ? [question, noticeCopy, depositCopy].join('\n\n') : question)) {
+    if (window.confirm(notice ? [question, notice.copy, notice.deposit].filter(Boolean).join('\n\n') : question)) {
       void cancel();
     }
   }
@@ -89,7 +106,7 @@ export function ManageAppointmentActions({ token, rescheduleUrl, appointmentStat
       <a href={rescheduleUrl} className={styles.button}>Choose a new time</a>
       <button type="button" disabled={status === 'working'} aria-haspopup={cancellationNotice ? 'dialog' : undefined} onClick={requestCancellation} className={styles.secondaryButton}>{status === 'working' ? 'Cancelling…' : 'Cancel appointment'}</button>
       {cancellationNotice && (
-        <dialog ref={dialog} className={styles.confirmationPanel} aria-labelledby="cancel-title" aria-describedby="cancel-when cancel-notice cancel-deposit">
+        <dialog ref={dialog} className={styles.confirmationPanel} aria-labelledby="cancel-title" aria-describedby={message?.deposit ? 'cancel-when cancel-notice cancel-deposit' : 'cancel-when cancel-notice'}>
           <div className={styles.confirmationPanelHeader}>
             <p className={styles.eyebrow}>{cancellationNotice.salonName}</p>
             <button type="button" className={styles.closeButton} onClick={() => dialog.current?.close()} aria-label="Close">
@@ -98,8 +115,8 @@ export function ManageAppointmentActions({ token, rescheduleUrl, appointmentStat
           </div>
           <h2 id="cancel-title" className={styles.confirmationTitle}>Cancel this appointment?</h2>
           <p id="cancel-when" className={styles.confirmationTime}>{cancellationNotice.when}</p>
-          <p id="cancel-notice" className={styles.confirmationCopy}>{noticeCopy}</p>
-          <p id="cancel-deposit" className={styles.policyNotice}>{depositCopy}</p>
+          <p id="cancel-notice" className={styles.confirmationCopy}>{message?.copy}</p>
+          {message?.deposit && <p id="cancel-deposit" className={styles.policyNotice}>{message.deposit}</p>}
           <div className={styles.confirmationActions}>
             <button type="button" className={styles.button} onClick={() => dialog.current?.close()}>Keep my appointment</button>
             <button type="button" className={styles.textLink} onClick={() => void cancel()} disabled={status === 'working'}>Yes, cancel appointment</button>

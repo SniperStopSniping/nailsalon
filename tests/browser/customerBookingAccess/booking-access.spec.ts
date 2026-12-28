@@ -126,3 +126,36 @@ test('keyboard focus stays visible and larger text reflows', async ({ page }) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.getByRole('button', { name: 'Email my booking link' })).toBeVisible();
 });
+
+test('Isla thanks early cancellations and reserves the deposit reminder for short notice', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date('2099-10-10T15:00:00Z'));
+  await page.goto('/?screen=manage&isla=1');
+  const cancel = page.getByRole('button', { name: 'Cancel appointment' });
+  const dialog = page.getByRole('dialog', { name: 'Cancel this appointment?' });
+
+  await cancel.click();
+
+  await expect(dialog).toHaveAccessibleDescription(/Thanks for letting us know in advance/);
+  await expect(dialog).not.toContainText(/income|deposit/i);
+
+  await page.screenshot({ path: info.outputPath('isla-48-hours.png') });
+  await dialog.getByRole('button', { name: 'Keep my appointment' }).click();
+
+  await expect(dialog).toBeHidden();
+
+  await page.clock.setFixedTime(new Date('2099-10-12T12:00:00Z'));
+  await cancel.click();
+
+  await expect(dialog).toHaveAccessibleDescription(/avoid losing income.*may require a deposit/);
+
+  await page.screenshot({ path: info.outputPath('isla-3-hours.png') });
+  await page.setViewportSize({ width: 320, height: 568 });
+
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+
+  await page.route('**/api/public/appointments/manage/*', route => route.fulfill({ status: 200, json: {} }));
+  await dialog.getByRole('button', { name: 'Yes, cancel appointment' }).click();
+
+  await expect(page.getByRole('status')).toHaveText('This appointment is cancelled.');
+});
