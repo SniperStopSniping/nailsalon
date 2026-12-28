@@ -1,3 +1,15 @@
+# [1.158.0](https://github.com/SniperStopSniping/nailsalon/compare/v1.157.0...v1.158.0) (2026-12-28)
+
+
+### Bug Fixes
+
+* **booking:** thank Isla clients for advance cancellation notice ([#518](https://github.com/SniperStopSniping/nailsalon/issues/518)) ([8956269](https://github.com/SniperStopSniping/nailsalon/commit/895626994e336c7333a15ebff14794bd8402da47))
+
+
+### Features
+
+* **appointments:** complete opted-in salon visits at 11 PM local time ([#517](https://github.com/SniperStopSniping/nailsalon/issues/517)) ([f8e8275](https://github.com/SniperStopSniping/nailsalon/commit/f8e82752d070adce84f7ddb2200a17bcee8f2662))
+
 # [1.157.0](https://github.com/SniperStopSniping/nailsalon/compare/v1.156.0...v1.157.0) (2026-12-21)
 
 
